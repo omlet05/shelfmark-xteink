@@ -1,7 +1,10 @@
-"""Banc d'essai hors appareil : charge app/index.lua dans Lua (lupa) avec un faux ctx
-et un faux serveur Shelfmark, puis déroule connexion -> recherche -> sources -> file.
+"""Off-device tests: load app/index.lua in Lua (lupa) with a stub ctx and a fake Shelfmark
+server, then walk through sign-in -> search -> releases -> queue -> fetch.
 
-    python3 -I tests/test_app.py        (lupa doit être importable, voir PYTHONPATH)
+    pip install lupa
+    python tests/test_app.py
+
+Most tests run the French interface (the stub reports a French system); one checks English.
 """
 import json
 import os
@@ -18,15 +21,15 @@ commands = 0
 fake_ms = 100000
 local gmt = {}
 gmt.__index = function(_, k) return function(self, ...)
-  assert(self == gg, 'appel avec « : » attendu pour g.' .. k)
+  assert(self == gg, 'method call expected for g.' .. k)
   commands = commands + 1
-  if k == 'text' then local x, y, s = ...; assert(type(s) == 'string', 'texte non chaîne'); drawn[#drawn + 1] = { s = s, x = x, y = y } end
+  if k == 'text' then local x, y, s = ...; assert(type(s) == 'string', 'text is not a string'); drawn[#drawn + 1] = { s = s, x = x, y = y } end
 end end
 gg = setmetatable({}, gmt)
 local function M(t)
   local out = {}
   for k, f in pairs(t) do
-    if type(f) == 'function' then out[k] = function(self, ...) assert(self == out, 'appel avec « : » attendu pour ' .. k); return f(...) end
+    if type(f) == 'function' then out[k] = function(self, ...) assert(self == out, 'method call expected for ' .. k); return f(...) end
     else out[k] = f end
   end
   return out
@@ -40,7 +43,8 @@ ctx = {
   storage = M({ write = function(n, d) store[n] = d; return true end,
                 read = function(n) if store[n] then return store[n] end return nil, 'not_found' end }),
   files = M({ exists = function(n) return false end, remove = function(n) end }),
-  api = { major = 2, minor = 33 },
+  api = { major = 2, minor = 41 },
+  i18n = { locale = LOCALE },
   fonts = { small = font(20), medium = font(24), large = font(30) },
   input = M({ text = function(opts, fn) inputs[#inputs + 1] = { opts = opts, fn = fn } end }),
   dialog = M({ confirm = function(opts, fn) confirms[#confirms + 1] = { opts = opts, fn = fn } end,
@@ -49,7 +53,7 @@ ctx = {
   json = M({ encode = function(v) return py_encode(v) end, decode = function(s) return py_decode(s) end }),
   net = M({ keep_wifi = function(ms) assert(type(ms) == 'number') end,
             request = function(opts, fn)
-              assert(opts.method == 'GET' or opts.method == 'POST', 'seuls GET et POST répondent sur la liseuse')
+              assert(opts.method == 'GET' or opts.method == 'POST', 'only GET and POST answer on the reader')
               sent[#sent + 1] = opts
               local resp = py_server(opts)
               fn(ctx, resp)
@@ -60,7 +64,7 @@ ctx = {
 
 
 class Server:
-    """Faux Shelfmark : session par cookie, recherche, sources, file."""
+    """Fake Shelfmark: cookie session, search, releases, queue, history, file download."""
 
     def __init__(self):
         self.log = []
@@ -117,7 +121,7 @@ class Server:
         if path.startswith("/api/releases?"):
             assert "provider=hardcover" in path and "book_id=1" in path and "author=Liu%20Cixin" in path, path
             assert path.endswith("&source=prowlarr"), path
-            assert "languages=" not in path, "sans réglage de langue, on laisse le serveur décider"
+            assert "languages=" not in path, "with no book language set, the server decides"
             rels = [
                 {"source": "prowlarr", "source_id": "pdf1", "title": "Liu Cixin - Livre [PDF]", "format": "pdf",
                  "size": "9.1 MB", "language": "fr", "indexer": "Indexeur A", "seeders": 3, "extra": {},
@@ -137,7 +141,7 @@ class Server:
                                     "id": "h1", "title": "L'Été à l'île", "author": "Zoé Ñ", "format": "epub",
                                     "size": "350 KB", "download_path": "/books/ete.epub", "added_time": 1.0}}}])
         if path.startswith("/api/localdownload"):
-            assert opts["save"]["to"] == "files", "le livre doit être écrit directement sur la carte"
+            assert opts["save"]["to"] == "files", "the book must be written straight to the card"
             self.saved.append((path, opts["save"]["name"]))
             return lua.table_from({"status": 200, "saved": True, "headers": lua.table_from({})})
         if path == "/api/activity/snapshot":
@@ -155,8 +159,9 @@ class Server:
 
 
 class App:
-    def __init__(self, store=None):
+    def __init__(self, store=None, locale="fr-FR"):
         self.L = lua54.LuaRuntime(unpack_returned_tuples=True)
+        self.L.globals().LOCALE = locale
         self.server = Server()
         g = self.L.globals()
         null = None
@@ -195,7 +200,7 @@ class App:
     def draw(self):
         self.L.execute("drawn = {}; commands = 0")
         self.g.on_draw(self.g.ctx, self.g.gg)
-        assert self.g.commands < 900, f"trop de commandes de dessin : {self.g.commands}"
+        assert self.g.commands < 900, f"too many draw commands: {self.g.commands}"
         return [d.s for d in self.g.drawn.values()]
 
     def tap(self, x, y):
@@ -207,7 +212,7 @@ class App:
         for d in self.g.drawn.values():
             if needle in d.s:
                 return self.tap(d.x + 5, d.y + 5)
-        raise AssertionError(f"« {needle} » absent de l'écran : {self.draw()}")
+        raise AssertionError(f"{needle!r} is not on screen: {self.draw()}")
 
     def key(self, name):
         handled = None
@@ -236,7 +241,7 @@ def test_first_run_and_full_flow():
     texts = a.draw()
     assert has(texts, "Réglages") and has(texts, "Adresse du serveur"), texts
 
-    a.tap_text("(vide")                      # première ligne vide : l'adresse
+    a.tap_text("(vide")                      # first empty row: the address
     a.type_text("shelfmark.exemple.org/")
     a.tap_text("(vide")
     a.type_text("omlet")
@@ -244,7 +249,7 @@ def test_first_run_and_full_flow():
     texts = a.type_text("secret")
     assert has(texts, "https://shelfmark.exemple.org"), texts
     assert has(texts, "••••") and not has(texts, "secret"), texts
-    assert a.g.store["config.txt"] == "url=https://shelfmark.exemple.org\nuser=omlet\npass=secret\nlang=\n"
+    assert a.g.store["config.txt"] == "url=https://shelfmark.exemple.org\nuser=omlet\npass=secret\nlang=\nui=\n"
 
     texts = a.tap_text("Tester la connexion")
     assert has(texts, "Connecté en tant que omlet"), texts
@@ -265,8 +270,8 @@ def test_first_run_and_full_flow():
     texts = a.tap_text("Livre numéro 1")
     epub = next(i for i, t in enumerate(texts) if "[EPUB]" in t)
     pdf = next(i for i, t in enumerate(texts) if "[PDF]" in t)
-    assert epub < pdf, "les EPUB doivent passer en premier"
-    assert has(texts, "EPUB · 1.2 MB · fr · 12 sources") and has(texts, "Indexeur B"), texts
+    assert epub < pdf, "EPUB releases come first"
+    assert has(texts, "EPUB · 1.2 MB · fr · 12 seeders") and has(texts, "Indexeur B"), texts
 
     a.tap_text("[EPUB]")
     assert a.g.confirms[1].opts.title == "Télécharger ?"
@@ -277,7 +282,7 @@ def test_first_run_and_full_flow():
     assert q[0]["title"] == "Livre numéro 1 à l'école" and q[0]["author"] == "Liu Cixin"
     assert q[0]["search_mode"] == "universal" and q[0]["content_type"] == "ebook"
     assert q[0]["extra"] == {"guid": "g-1", "tags": ["a", "b"]} and q[0]["format"] == "epub"
-    assert "subtitle" not in q[0], "un null JSON ne doit pas être renvoyé"
+    assert "subtitle" not in q[0], "a JSON null must not be sent back"
     assert a.g.toasts[1] == "Ajouté à la file"
     assert has(texts, "File") and has(texts, "téléchargement 42 % · EPUB · 1.2 MB"), texts
     assert texts.index(next(t for t in texts if "Livre numéro 1" in t)) < texts.index("Ancien livre")
@@ -286,7 +291,7 @@ def test_first_run_and_full_flow():
     handled, texts = a.key("back")
     assert handled and has(texts, "Derniers résultats (14)"), texts
     handled, _ = a.key("back")
-    assert not handled, "Retour sur l'accueil doit être laissé au système"
+    assert not handled, "Back on the home screen is left to the host"
 
 
 def test_session_reused_and_relogin_on_401():
@@ -322,15 +327,38 @@ def test_library_fetch_to_reader():
     a = App({"config.txt": "url=http://h\nuser=omlet\npass=secret\n"})
     texts = a.tap_text("Livres téléchargés")
     assert has(texts, "Ancien livre") and has(texts, "L'Été à l'île") and has(texts, "Toucher pour récupérer"), texts
-    assert not has(texts, "Livre numéro 1"), "un téléchargement en cours n'est pas récupérable"
+    assert not has(texts, "Livre numéro 1"), "a download in progress cannot be fetched"
 
-    texts = a.tap_text("Ancien livre")                  # 9.5 MB : au-dessus de la limite
+    texts = a.tap_text("Ancien livre")                  # 9.5 MB: over the limit
     assert has(texts, "Trop gros") and not a.server.saved, texts
 
     a.tap_text("L'Été à l'île")
     texts = a.confirm(True)
     assert a.server.saved == [("/api/localdownload?id=h1", "Zoe_N_-_L_Ete_a_l_ile.epub")], a.server.saved
     assert has(texts, "Enregistré") and a.g.toasts[1] == "Livre enregistré", texts
+
+
+def test_interface_language():
+    cfg = "url=http://h\nuser=omlet\npass=secret\n"
+    en = App({"config.txt": cfg}, locale="en-US")
+    texts = en.draw()
+    assert has(texts, "Search for a book") and has(texts, "Downloaded books") and has(texts, "Settings"), texts
+    texts = en.tap_text("Download queue")
+    assert has(texts, "downloading 42 % · EPUB · 1.2 MB") and has(texts, "Refresh"), texts
+
+    other = App({"config.txt": cfg}, locale="de-DE")       # unsupported system language
+    assert has(other.draw(), "Settings")
+
+    forced = App({"config.txt": cfg + "ui=fr\n"}, locale="en-US")
+    assert has(forced.draw(), "Réglages"), "the language chosen in Settings wins over the system"
+
+    en.key("back")
+    en.tap_text("Settings")
+    texts = en.tap_text("Automatic (system)")              # cycles to English, then Français
+    assert has(texts, "Interface language") and has(texts, "English"), texts
+    texts = en.tap_text("English")
+    assert has(texts, "Langue de l'interface") and has(texts, "Français"), texts
+    assert "ui=fr" in en.g.store["config.txt"]
 
 
 if __name__ == "__main__":
@@ -342,5 +370,5 @@ if __name__ == "__main__":
                 print("ok   ", name)
             except Exception as e:  # noqa: BLE001
                 failed += 1
-                print("ÉCHEC", name, "->", repr(e))
+                print("FAIL ", name, "->", repr(e))
     sys.exit(1 if failed else 0)

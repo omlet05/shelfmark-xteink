@@ -1,8 +1,8 @@
 name: Build
 
-# À chaque modification poussée sur main : construit shelfmark.xtapp et le publie dans une
-# release. Le tag est v<version du manifest> ; si ce tag existe déjà (version non changée),
-# le numéro du build est ajouté : v0.3.0-b12.
+# On every change pushed to main: builds shelfmark.xtapp and publishes it in a release.
+# The tag is v<manifest version>; if that tag already exists (version unchanged), the build
+# number is appended: v0.4.0-b12.
 
 on:
   push:
@@ -13,6 +13,8 @@ on:
       - "icon.py"
       - "xtpack.py"
       - "tools/**"
+      - "tests/**"
+      - "requirements*.txt"
       - ".github/workflows/build.yml"
   pull_request:
   workflow_dispatch:
@@ -30,15 +32,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Dépendances
-        run: pip install cryptography lupa
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
 
-      - name: Vérification Lua 5.5
+      - name: Lua 5.5 lint
         run: python tools/lualint55.py app/index.lua
 
-      - name: Tests (faux serveur Shelfmark)
-        id: tests
-        continue-on-error: true
+      - name: Tests (fake Shelfmark server)
         run: python tests/test_app.py
 
       - name: Build
@@ -63,6 +63,6 @@ jobs:
           gh release create "$tag" dist/shelfmark.xtapp \
             --target "$GITHUB_SHA" \
             --title "Shelfmark $tag" \
-            --notes "Copier \`shelfmark.xtapp\` à la racine de la carte SD, puis l'ouvrir depuis « Tous les fichiers » sur la liseuse pour l'installer.
+            --notes "Copy \`shelfmark.xtapp\` to the root of the reader's SD card, then open it from **All files** on the reader to install it.
 
-          Construit depuis $GITHUB_SHA."
+          Built from $GITHUB_SHA."

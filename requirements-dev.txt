@@ -1,0 +1,3 @@
+# Needed to run the tests (python tests/test_app.py)
+-r requirements.txt
+lupa>=2.4

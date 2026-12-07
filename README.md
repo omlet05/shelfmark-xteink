@@ -1,82 +1,150 @@
-# shelfmark-xteink
+<p align="center">
+  <img src="icon-preview.png" width="96" alt="Shelfmark for Xteink icon">
+</p>
 
-Une InkApp pour la liseuse **Xteink X4 Pro** (firmware d'origine, XTOS Licorice) qui se connecte
-directement à un serveur [Shelfmark](https://github.com/calibrain/shelfmark) : chercher un livre,
-choisir une source, lancer le téléchargement, puis récupérer le fichier sur la liseuse.
+<h1 align="center">Shelfmark for Xteink</h1>
 
-<img src="icon-preview.png" width="96" alt="Icône de l'app">
+<p align="center">
+  Search, download and read books from your own
+  <a href="https://github.com/calibrain/shelfmark">Shelfmark</a> server, straight from an
+  Xteink X4 Pro e-reader.
+</p>
 
-Projet non officiel, sans lien avec Xteink ni avec Shelfmark.
+<p align="center">
+  <a href="https://github.com/omlet05/shelfmark-xteink/actions/workflows/build.yml"><img src="https://github.com/omlet05/shelfmark-xteink/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status"></a>
+  <a href="https://github.com/omlet05/shelfmark-xteink/releases/latest"><img src="https://img.shields.io/github/v/release/omlet05/shelfmark-xteink?sort=date&label=release" alt="Latest release"></a>
+  <a href="https://github.com/omlet05/shelfmark-xteink/releases/latest"><img src="https://img.shields.io/github/release-date/omlet05/shelfmark-xteink?label=released" alt="Release date"></a>
+  <a href="https://github.com/omlet05/shelfmark-xteink/releases"><img src="https://img.shields.io/github/downloads/omlet05/shelfmark-xteink/total?label=downloads" alt="Downloads"></a>
+  <a href="https://github.com/omlet05/shelfmark-xteink/commits/main"><img src="https://img.shields.io/github/last-commit/omlet05/shelfmark-xteink" alt="Last commit"></a>
+</p>
 
-## Ce que fait l'app
+---
 
-- **Recherche** par titre ou auteur (catalogue du serveur), résultats paginés.
-- **Sources** d'un livre, une source à la fois (celle par défaut du serveur, bouton pour passer
-  à la suivante), EPUB en premier.
-- **Téléchargement** : mise en file sur Shelfmark, avec suivi de la file.
-- **Livres téléchargés** : récupération du fichier sur la liseuse, rangé dans `Pushed Books/`
-  (à défaut `Public/`, sinon le dossier de l'app).
-- **Langue** des livres recherchés : français, anglais ou réglage du serveur.
+An **Ink App** for the stock Xteink firmware. It talks directly to the Shelfmark web API over
+Wi-Fi: no relay, no companion service, no phone.
 
-L'interface est en français.
+## Features
 
-## Installation
+- **Search** the catalog by title or author, with localized titles when available
+- **Pick a release**: format, size, language and seeders for each one, with a button to
+  switch between the release sources configured on your server
+- **Queue a download** on the server and follow it in the **Queue** screen
+- **Downloaded books**: fetch a finished book onto the reader; it lands in `Pushed Books`
+  and shows up in the library
+- **Book language** filter for searches (any, English, French)
+- **Interface in English or French**, following the reader's system language unless you
+  choose one in the settings
+- Session is kept between launches; the app signs in again by itself when it expires
 
-1. Télécharger `shelfmark.xtapp` depuis la [dernière release](../../releases/latest).
-2. Le copier à la racine de la carte SD (liseuse en mode USB).
-3. Sur la liseuse : Tous les fichiers (filtre « Tous ») → toucher le fichier → confirmer.
-4. Si « Ink App » n'apparaît pas dans le tiroir (≡) : Réglages → À propos → toucher « Modèle »
-   dix fois de suite.
-5. Ouvrir Ink App → Shelfmark, puis saisir dans Réglages l'adresse du serveur, l'identifiant et
-   le mot de passe.
+## Requirements
 
-Plutôt que de tout saisir au clavier, on peut déposer un fichier `config.txt` dans
-`XTApps/shelfmark/files/` sur la carte SD :
+| | |
+|---|---|
+| Reader | Xteink X4 Pro, stock firmware with Ink Apps (app API 2.31 or newer; developed on 2.41) |
+| Network | 2.4 GHz Wi-Fi, with the reader able to reach your server |
+| Server | [Shelfmark](https://github.com/calibrain/shelfmark) with the built-in username/password login |
+| Server address | `http://` or `https://`; a valid certificate is needed for HTTPS |
 
-```
-url=https://shelfmark.exemple.org
-user=mon-identifiant
-pass=mon-mot-de-passe
-lang=fr
-```
+Other login methods (OIDC, proxy auth) are not supported.
 
-## Limites connues
+## Install
 
-- Il faut un firmware exposant l'**API InkApp 2.31** ou plus (testé avec 2.41).
-- Le serveur doit utiliser l'**authentification intégrée** de Shelfmark (identifiant et mot de
-  passe) et le mode de recherche « universel ».
-- **8 Mo maximum** par livre récupéré sur la liseuse ; au-delà, passer par un catalogue OPDS.
-- Le mot de passe est stocké **en clair** sur la carte SD (`config.txt`).
-- Une recherche de sources est abandonnée au bout de 60 secondes.
+1. Download `shelfmark.xtapp` from the
+   [latest release](https://github.com/omlet05/shelfmark-xteink/releases/latest).
+2. Copy it to the root of the reader's SD card (USB, or the reader's file transfer).
+3. On the reader, open **All files**, tap `shelfmark.xtapp` and confirm the installation.
+4. Start **Shelfmark** from the apps screen.
 
-## Construire le paquet
+To update, install the newer `.xtapp` the same way; settings are kept.
+
+## First run
+
+Open **Settings** in the app and fill in:
+
+| Setting | Example |
+|---|---|
+| Server address | `https://shelfmark.example.org` or `http://192.168.1.10:8084` |
+| Username / password | your Shelfmark account |
+| Book language | Any, English or French |
+| Interface language | Automatic, English or French |
+
+Then tap **Test connection**. Shelfmark locks an account for 30 minutes after 10 failed
+logins, so the app never retries a refused password on its own.
+
+## Limits
+
+- The app can save files of **up to 8 MB**, a limit of the Ink App platform. For bigger books,
+  use the reader's OPDS client (see below).
+- A release search waits up to 60 seconds for one source at a time; slow indexers may time
+  out. Use the source button to try another one.
+- The Ink App API is not published by Xteink; this app relies on community documentation and
+  may need changes after a firmware update.
+
+## Bigger books: a self-hosted OPDS catalog
+
+The reader has a built-in OPDS client without the 8 MB limit. Shelfmark has no OPDS feed, so
+this repository ships a tiny one that serves the folder Shelfmark downloads to.
+
+**[How to run the OPDS catalog with Docker Compose](docs/opds.md)**
+
+## Build from source
+
+Python 3.10 or newer.
 
 ```bash
-pip install cryptography
+pip install -r requirements.txt
+```
+
+```bash
 python build.py
 ```
 
-Le paquet arrive dans `dist/shelfmark.xtapp`. La version est à changer à deux endroits :
-`app/manifest.json` et `VERSION` en tête de `app/index.lua` (le build vérifie qu'elles
-concordent).
-
-Chaque modification poussée sur `main` est construite par GitHub Actions et publiée dans une
-release : tag `v<version>`, ou `v<version>-b<numéro>` si la version n'a pas changé.
+The package is written to `dist/shelfmark.xtapp`.
 
 ### Tests
 
+The tests run the Lua code against a fake Shelfmark server.
+
 ```bash
-pip install lupa
+pip install -r requirements-dev.txt
+```
+
+```bash
+python tools/lualint55.py app/index.lua
+```
+
+```bash
 python tests/test_app.py
 ```
 
-Ils chargent l'app dans un interpréteur Lua avec un faux serveur Shelfmark.
+### Releases
 
-## Crédits
+Every push to `main` that touches the app or its build tooling runs
+[the build workflow](.github/workflows/build.yml): lint, tests, package, then a GitHub release
+tagged `v<version>` with the `.xtapp` attached. If that tag already exists, the build number
+is appended (`v0.4.0-b12`). To publish a new version, change it in both `app/manifest.json`
+and `VERSION` in `app/index.lua`; the build fails if the two differ.
 
-L'outil de build et la connaissance de l'API viennent de projets communautaires sous licence MIT :
+## Repository layout
 
-- `xtpack.py` et `tools/lualint55.py` : [touch-licorice-apps](https://github.com/omer-faruq-xteink/touch-licorice-apps)
-  d'Omer Faruk Inel (`tools/LICENSE-touch-licorice-apps`).
-- `tools/vendor/` : [x4pro-emu](https://github.com/kycube/x4pro-emu) de KFloyd.com
-  (`tools/vendor/LICENSE-x4pro-emu`).
+| Path | Contents |
+|---|---|
+| `app/` | The Ink App: `index.lua` and `manifest.json` |
+| `build.py`, `icon.py` | Build script and the procedurally drawn icon |
+| `xtpack.py`, `tools/` | Vendored packaging and lint tools (see credits) |
+| `tests/` | Test suite with a fake Shelfmark server |
+| `opds/`, `docs/opds.md` | Standalone OPDS catalog and its guide |
+
+## Adding a language
+
+All interface strings live in the `STR` table at the top of `app/index.lua`. Copy the `en`
+block under a new language code, translate it, and add the code to `UI_ORDER` and `UI_NAMES`.
+
+## Credits
+
+- [Shelfmark](https://github.com/calibrain/shelfmark) by calibrain
+- [touch-licorice-apps](https://github.com/omer-faruq-xteink/touch-licorice-apps): community
+  documentation of the Ink App platform, and the packaging and lint tools vendored here under
+  the MIT license (`xtpack.py`, `tools/`; licenses in `tools/`)
+
+This project is not affiliated with Xteink or with Shelfmark.

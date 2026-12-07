@@ -1,0 +1,2 @@
+# Needed to build the .xtapp package (python build.py)
+cryptography>=42

@@ -1,7 +1,7 @@
-"""L'icône de l'app : un livre avec son marque-page, 96x96, noir sur blanc.
+"""The app icon: a book with its bookmark, 96x96, black on white.
 
-Dessinée en Python pur (pas de Pillow sur cette machine). build.py l'intègre au paquet ;
-lancé seul, ce fichier écrit un aperçu agrandi dans icon-preview.png.
+Drawn in plain Python so the build needs no imaging library. build.py packs it into the
+package; run on its own, this file writes an enlarged preview to icon-preview.png.
 """
 import os
 import struct
@@ -11,7 +11,7 @@ SIZE = 96
 
 
 def draw():
-    """Grille SIZE x SIZE : True = encre."""
+    """A SIZE x SIZE grid: True = ink."""
     px = [[False] * SIZE for _ in range(SIZE)]
 
     def rect(x0, y0, x1, y1):
@@ -19,7 +19,7 @@ def draw():
             for x in range(x0, x1):
                 px[y][x] = True
 
-    # couverture : cadre épais, coins légèrement rabattus
+    # cover: a thick frame with slightly clipped corners
     L, T, R, B, S = 14, 8, 82, 88, 5
     rect(L, T, R, T + S)
     rect(L, B - S, R, B)
@@ -31,11 +31,11 @@ def draw():
             y = cy + (dy if cy == T else -dy)
             px[y][x] = False
 
-    # dos du livre et tranche des pages
+    # spine and page edge
     rect(L + 11, T, L + 14, B)
     rect(L + 14, B - 15, R, B - 12)
 
-    # marque-page : ruban plein, terminé en V
+    # bookmark: a solid ribbon ending in a V
     x0, x1, top, bottom, notch = 50, 68, T, 56, 9
     mid = (x0 + x1) / 2 - 0.5
     for y in range(top, bottom):
@@ -47,7 +47,7 @@ def draw():
 
 
 class Image:
-    """Le strict nécessaire de l'interface Pillow dont xtpack.build_xic_1bpp se sert."""
+    """The few bits of the Pillow interface that xtpack.build_xic_1bpp uses."""
 
     size = (SIZE, SIZE)
 

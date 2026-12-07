@@ -1,38 +1,248 @@
--- Shelfmark pour Xteink X4 Pro (InkApp, firmware d'origine XTOS Licorice, API 2.x).
+-- Shelfmark for the Xteink X4 Pro (InkApp, stock XTOS Licorice firmware, API 2.x).
 --
--- Parle directement au serveur Shelfmark :
---   POST /api/auth/login            connexion (cookie de session)
---   GET  /api/metadata/search       recherche de livres
---   GET  /api/releases              sources téléchargeables d'un livre
---   POST /api/releases/download     mise en file
---   GET  /api/activity/snapshot     file de téléchargement et livres terminés
---   GET  /api/localdownload         récupération d'un livre, écrit directement sur la carte
+-- Talks straight to a Shelfmark server:
+--   POST /api/auth/login            sign in (session cookie)
+--   GET  /api/metadata/search       book search
+--   GET  /api/releases              downloadable releases of a book
+--   POST /api/releases/download     queue a release
+--   GET  /api/activity/snapshot     download queue and finished books
+--   GET  /api/localdownload         fetch a finished book, written straight to the card
 --
--- Rappels sur l'hôte Lua : toutes les fonctions de ctx.* s'appellent avec « : »,
--- pas de print/io/os, variables de boucle constantes (Lua 5.5), 1 Mo de mémoire.
+-- Lua host reminders: every ctx.* function is a method (call it with ":"), there is no
+-- print/io/os, for-loop variables are const (Lua 5.5), and the heap is 1 MB.
 
-local VERSION = '0.3.0'
+local VERSION = '0.4.0'
 local W, H = 480, 800
-local g                                   -- le canevas, reçu par on_draw
+local g                                   -- the canvas, handed to on_draw
 
-local cfg = { url = '', user = '', pass = '', lang = '' }   -- lang : '' (réglage du serveur), 'fr' ou 'en'
-local jar = {}                            -- cookies : nom -> valeur
-local seen_headers = ''                   -- noms des en-têtes de la dernière réponse (diagnostic)
+-- lang: language of the books searched: '' (server setting), 'fr' or 'en'
+-- ui:   interface language: '' (follow the system) or a key of STR
+local cfg = { url = '', user = '', pass = '', lang = '', ui = '' }
+local jar = {}                            -- cookies: name -> value
+local seen_headers = ''                   -- header names of the last response (diagnostics)
 
-local screen = 'home'                     -- home | books | releases | queue | settings
-local status                              -- message affiché en bas
-local busy, busy_since, busy_timeout      -- requête en cours
+local screen = 'home'                     -- home | books | releases | queue | library | settings
+local status                              -- message shown at the bottom
+local busy, busy_since, busy_timeout      -- request in flight
 local query = ''
 local books, book_page = {}, 1
 local cur_book
 local releases, rel_page = {}, 1
-local sources, source_idx                 -- sources de téléchargement du serveur
+local sources, source_idx                 -- the server's release sources
 local tasks, task_page = {}, 1
-local library, lib_page = {}, 1            -- livres téléchargés récupérables
-local hits = {}                           -- zones tactiles, reconstruites à chaque dessin
+local library, lib_page = {}, 1           -- finished downloads that can be fetched
+local hits = {}                           -- tap zones, rebuilt on every draw
 local last_key, last_key_ms
 
------------------------------------------------------------------- petits outils
+------------------------------------------------------------------ translations
+
+-- To add a language: copy the `en` table under a new two-letter key, translate the values and
+-- add its name to UI_NAMES. Missing keys fall back to English. {1}, {2} are placeholders.
+local STR = {
+  en = {
+    no_server = 'No server address: open Settings.',
+    req_prepare = 'Could not build the request.',
+    no_response = 'No response from the server.',
+    no_response_why = 'No response: {1}',
+    network_down = 'network unavailable',
+    http_error = 'HTTP error {1}',
+    error = 'Error: {1}',
+    draw_error = 'Display error: {1}',
+    server_silent = 'The server is not responding.',
+    signing_in = 'Signing in…',
+    missing_creds = 'Username or password missing: open Settings.',
+    login_refused = 'Sign-in refused: {1}',
+    no_cookie = 'Signed in, but no session cookie was received (headers: {1}).',
+    none = 'none',
+    session_refused = 'Session refused after sign-in: the reader does not send the cookie back.',
+    searching = 'Searching…',
+    no_books = 'No book found.',
+    search_prompt = 'Title, author…',
+    reading_config = 'Reading configuration…',
+    reading_sources = 'Reading sources…',
+    searching_on = 'Searching {1}…',
+    all_sources = 'all sources',
+    no_release = 'Nothing found for this book on this source.',
+    queueing = 'Adding to the queue…',
+    queued = 'Added to the queue',
+    download_q = 'Download?',
+    reading_queue = 'Reading the queue…',
+    queue_empty = 'The queue is empty.',
+    reading_books = 'Reading books…',
+    reading_history = 'Reading history…',
+    no_library = 'No downloaded book is available on the server.',
+    fetching = 'Downloading to the reader…',
+    saved_toast = 'Book saved',
+    saved = 'Saved: {1}',
+    saved_not_moved = 'Saved: {1} (not moved: {2}).',
+    too_big = 'Too large to fetch here ({1}, 8 MB limit): use an OPDS catalog.',
+    fetch_q = 'Fetch to the reader?',
+    fetch_again_q = 'Fetch again?',
+    save_failed = 'Could not save: {1}',
+    over_limit = 'file too large for the reader (over 8 MB)',
+    not_saved = 'not saved',
+    no_folder = 'no card folder available',
+    size_unknown = 'file size unknown',
+    read_failed = 'could not read the file',
+    write_refused = 'write refused in {1} ({2})',
+    copy_incomplete = 'incomplete copy in {1}',
+    copying = 'Copying to {1}…',
+    search_hint = 'Search for a book…',
+    last_results = 'Last results ({1})',
+    library = 'Downloaded books',
+    queue = 'Download queue',
+    queue_title = 'Queue',
+    settings = 'Settings',
+    first_run = 'Start by entering the server address and your account in Settings.',
+    prev = 'Prev',
+    next = 'Next',
+    unknown_author = 'Unknown author',
+    series = 'Series: {1}',
+    original_title = 'Original title: {1}',
+    untitled = '(untitled)',
+    seeders = '{1} seeders',
+    sources_title = 'Sources',
+    refresh = 'Refresh',
+    on_reader = 'Already on the reader',
+    tap_fetch = 'Tap to fetch',
+    server_address = 'Server address',
+    username = 'Username',
+    password = 'Password',
+    empty = '(empty — tap to enter)',
+    url_prompt = 'Address (https://…)',
+    user_prompt = 'Shelfmark username',
+    pass_prompt = 'Shelfmark password',
+    book_lang = 'Language of the books searched',
+    ui_lang = 'Interface language',
+    lang_server = 'Server setting',
+    lang_fr = 'French',
+    lang_en = 'English',
+    ui_auto = 'Automatic (system)',
+    test_login = 'Test connection',
+    version = 'Version {1}',
+    checking = 'Checking…',
+    check_failed = 'Check failed: {1}',
+    signed_in_as = 'Signed in as {1}.',
+    not_recognized = 'The server does not recognise the session: the reader does not send the cookie back.',
+    st_queued = 'queued', st_resolving = 'preparing', st_locating = 'locating the file',
+    st_downloading = 'downloading', st_complete = 'done', st_error = 'failed', st_cancelled = 'cancelled',
+  },
+  fr = {
+    no_server = 'Aucune adresse de serveur : ouvre Réglages.',
+    req_prepare = 'Impossible de préparer la requête.',
+    no_response = 'Pas de réponse du serveur.',
+    no_response_why = 'Pas de réponse : {1}',
+    network_down = 'réseau indisponible',
+    http_error = 'Erreur HTTP {1}',
+    error = 'Erreur : {1}',
+    draw_error = "Erreur d'affichage : {1}",
+    server_silent = 'Le serveur ne répond pas.',
+    signing_in = 'Connexion…',
+    missing_creds = 'Identifiant ou mot de passe manquant : ouvre Réglages.',
+    login_refused = 'Connexion refusée : {1}',
+    no_cookie = 'Connecté, mais aucun cookie de session reçu (en-têtes : {1}).',
+    none = 'aucun',
+    session_refused = "Session refusée après connexion : le cookie n'est pas renvoyé par la liseuse.",
+    searching = 'Recherche…',
+    no_books = 'Aucun livre trouvé.',
+    search_prompt = 'Titre, auteur…',
+    reading_config = 'Lecture de la configuration…',
+    reading_sources = 'Lecture des sources…',
+    searching_on = 'Recherche sur {1}…',
+    all_sources = 'toutes les sources',
+    no_release = 'Rien trouvé pour ce livre sur cette source.',
+    queueing = 'Mise en file…',
+    queued = 'Ajouté à la file',
+    download_q = 'Télécharger ?',
+    reading_queue = 'Lecture de la file…',
+    queue_empty = 'La file est vide.',
+    reading_books = 'Lecture des livres…',
+    reading_history = "Lecture de l'historique…",
+    no_library = 'Aucun livre téléchargé disponible sur le serveur.',
+    fetching = 'Téléchargement sur la liseuse…',
+    saved_toast = 'Livre enregistré',
+    saved = 'Enregistré : {1}',
+    saved_not_moved = 'Enregistré : {1} (pas déplacé : {2}).',
+    too_big = 'Trop gros pour être récupéré ici ({1}, limite 8 Mo) : passe par un catalogue OPDS.',
+    fetch_q = 'Récupérer sur la liseuse ?',
+    fetch_again_q = 'Récupérer à nouveau ?',
+    save_failed = 'Enregistrement impossible : {1}',
+    over_limit = 'fichier trop gros pour la liseuse (plus de 8 Mo)',
+    not_saved = 'non enregistré',
+    no_folder = 'aucun dossier de la carte accessible',
+    size_unknown = 'taille du fichier inconnue',
+    read_failed = 'lecture impossible',
+    write_refused = 'écriture refusée dans {1} ({2})',
+    copy_incomplete = 'copie incomplète dans {1}',
+    copying = 'Copie vers {1}…',
+    search_hint = 'Rechercher un livre…',
+    last_results = 'Derniers résultats ({1})',
+    library = 'Livres téléchargés',
+    queue = 'File de téléchargement',
+    queue_title = 'File',
+    settings = 'Réglages',
+    first_run = "Commence par indiquer l'adresse du serveur et ton compte dans Réglages.",
+    prev = 'Préc.',
+    next = 'Suiv.',
+    unknown_author = 'Auteur inconnu',
+    series = 'Série : {1}',
+    original_title = 'Titre original : {1}',
+    untitled = '(sans titre)',
+    seeders = '{1} seeders',
+    sources_title = 'Sources',
+    refresh = 'Actualiser',
+    on_reader = 'Déjà sur la liseuse',
+    tap_fetch = 'Toucher pour récupérer',
+    server_address = 'Adresse du serveur',
+    username = 'Identifiant',
+    password = 'Mot de passe',
+    empty = '(vide — toucher pour saisir)',
+    url_prompt = 'Adresse (https://…)',
+    user_prompt = 'Identifiant Shelfmark',
+    pass_prompt = 'Mot de passe Shelfmark',
+    book_lang = 'Langue des livres recherchés',
+    ui_lang = "Langue de l'interface",
+    lang_server = 'Réglage du serveur',
+    lang_fr = 'Français',
+    lang_en = 'Anglais',
+    ui_auto = 'Automatique (système)',
+    test_login = 'Tester la connexion',
+    version = 'Version {1}',
+    checking = 'Vérification…',
+    check_failed = 'Vérification impossible : {1}',
+    signed_in_as = 'Connecté en tant que {1}.',
+    not_recognized = "Le serveur ne reconnaît pas la session : le cookie n'est pas renvoyé par la liseuse.",
+    st_queued = 'en attente', st_resolving = 'préparation', st_locating = 'recherche du fichier',
+    st_downloading = 'téléchargement', st_complete = 'terminé', st_error = 'échec', st_cancelled = 'annulé',
+  },
+}
+
+-- interface languages offered in Settings, in the order the button cycles through them
+local UI_ORDER = { '', 'en', 'fr' }
+local UI_NAMES = { en = 'English', fr = 'Français' }
+
+local ui = 'en'                           -- the language in use, a key of STR
+
+-- the interface language: the one chosen in Settings, else the system's, else English
+local function pick_ui()
+  if cfg.ui ~= '' and STR[cfg.ui] then ui = cfg.ui; return end
+  ui = 'en'
+  local ok, loc = pcall(function() return ctx.i18n.locale end)
+  if ok and type(loc) == 'string' then
+    local code = loc:lower():match('^%a%a')
+    if code and STR[code] then ui = code end
+  end
+end
+
+-- the text for key in the current language, {1} {2}… replaced by the extra arguments
+local function tr(key, ...)
+  local s = (STR[ui] and STR[ui][key]) or STR.en[key] or key
+  local args = { ... }
+  if #args == 0 then return s end
+  return (s:gsub('{(%d)}', function(n) return tostring(args[tonumber(n)]) end))
+end
+
+------------------------------------------------------------------ small helpers
 
 local function refresh() pcall(function() ctx:invalidate() end) end
 
@@ -64,7 +274,7 @@ local function width(name, s)
   return (okn and n or #s) * CHAR_W[name]
 end
 
--- une valeur JSON utilisable : nil pour null (sentinelle de l'hôte) et les types inattendus
+-- a usable JSON value: nil for null (the host's sentinel) and for unexpected types
 local function val(v)
   local t = type(v)
   if t == 'string' or t == 'number' or t == 'boolean' or t == 'table' then return v end
@@ -81,7 +291,7 @@ end
 
 local function trim(s) return (tostring(s or ''):gsub('^%s+', ''):gsub('%s+$', '')) end
 
--- retire le dernier caractère UTF-8
+-- drops the last UTF-8 character
 local function drop_last(s)
   local i = #s
   while i > 1 do
@@ -92,7 +302,7 @@ local function drop_last(s)
   return s:sub(1, i - 1)
 end
 
--- s raccourci avec « … » pour tenir dans maxw
+-- s shortened with "…" to fit maxw
 local function fit(s, name, maxw)
   s = tostring(s or '')
   if width(name, s) <= maxw then return s end
@@ -100,7 +310,7 @@ local function fit(s, name, maxw)
   return s .. '…'
 end
 
--- s découpé en lignes de largeur maxw, au plus max_lines
+-- s cut into lines of width maxw, at most max_lines
 local function wrap(s, name, maxw, max_lines)
   local lines, cur = {}, ''
   for word in tostring(s or ''):gmatch('%S+') do
@@ -131,7 +341,10 @@ local function is_empty(t)
   return type(t) ~= 'table' or next(t) == nil
 end
 
------------------------------------------------------------------- stockage
+-- a JSON number shown without a trailing ".0"
+local function num(v) return (tostring(v):gsub('%.0$', '')) end
+
+------------------------------------------------------------------ storage
 
 local function read_file(name)
   local ok, s = pcall(function() return ctx.storage:read(name) end)
@@ -147,8 +360,8 @@ local function normalize_url(u)
   return u
 end
 
--- config.txt : lignes « clé=valeur » (url, user, pass). On peut aussi le déposer par USB
--- dans XTApps/shelfmark/files/config.txt sur la carte SD.
+-- config.txt: "key=value" lines (url, user, pass, lang, ui). It can also be dropped over USB
+-- into XTApps/shelfmark/files/config.txt on the SD card.
 local function load_cfg()
   local s = read_file('config.txt')
   if s then
@@ -159,6 +372,7 @@ local function load_cfg()
   end
   cfg.url = normalize_url(cfg.url)
   if cfg.lang ~= 'fr' and cfg.lang ~= 'en' then cfg.lang = '' end
+  if not STR[cfg.ui] then cfg.ui = '' end
   local c = read_file('session.txt')
   if c then
     for line in c:gmatch('[^\r\n]+') do
@@ -169,7 +383,8 @@ local function load_cfg()
 end
 
 local function save_cfg()
-  write_file('config.txt', 'url=' .. cfg.url .. '\nuser=' .. cfg.user .. '\npass=' .. cfg.pass .. '\nlang=' .. cfg.lang .. '\n')
+  write_file('config.txt', 'url=' .. cfg.url .. '\nuser=' .. cfg.user .. '\npass=' .. cfg.pass ..
+    '\nlang=' .. cfg.lang .. '\nui=' .. cfg.ui .. '\n')
 end
 
 local function save_jar()
@@ -178,7 +393,7 @@ local function save_jar()
   write_file('session.txt', table.concat(t, '\n') .. '\n')
 end
 
------------------------------------------------------------------- réseau
+------------------------------------------------------------------ network
 
 local function cookie_header()
   local t = {}
@@ -194,7 +409,7 @@ local function take_cookie(line)
   return true
 end
 
--- relève les cookies et les noms d'en-têtes de la réponse
+-- picks up the cookies and the header names of a response
 local function read_headers(resp)
   local names, changed = {}, false
   pcall(function()
@@ -214,17 +429,18 @@ local function read_headers(resp)
   if changed then save_jar() end
 end
 
--- une requête à la fois ; cb(data, err, code)
--- save : nom d'un fichier de ctx.files où la liseuse écrit elle-même la réponse (jusqu'à 8 Mo,
--- API 2.18) ; la réponse ne passe alors pas par la mémoire de l'app et data vaut { saved = true }.
+-- One request at a time; cb(data, err, code).
+-- save: name of a ctx.files file the reader writes the response to by itself (up to 8 MB,
+-- API 2.18); the body then never goes through the app's memory and data is { saved = true }.
+-- The host refuses a timeout of 120 s (invalid_argument); 60 s is accepted.
 local function request(method, path, body, label, timeout, cb, save)
   if busy then return end
-  if cfg.url == '' then cb(nil, "Aucune adresse de serveur : ouvre Réglages."); return end
+  if cfg.url == '' then cb(nil, tr('no_server')); return end
   local headers = { ['Accept'] = 'application/json', ['User-Agent'] = 'ShelfmarkInk/' .. VERSION }
   local payload
   if body then
     local okb, s = pcall(function() return ctx.json:encode(body) end)
-    if not okb or type(s) ~= 'string' then cb(nil, 'Impossible de préparer la requête.'); return end
+    if not okb or type(s) ~= 'string' then cb(nil, tr('req_prepare')); return end
     payload = s
     headers['Content-Type'] = 'application/json'
   end
@@ -238,10 +454,10 @@ local function request(method, path, body, label, timeout, cb, save)
     return ctx.net:request({ url = cfg.url .. path, method = method, body = payload, headers = headers, timeout_ms = timeout,
                              save = save and { to = 'files', name = save } or nil },
       function(_, resp)
-        if busy_since ~= mine then return end           -- abandonnée entre-temps
+        if busy_since ~= mine then return end           -- given up in the meantime
         busy = nil
         local okh, e = pcall(function()
-          if type(resp) ~= 'table' then cb(nil, 'Pas de réponse du serveur.'); return end
+          if type(resp) ~= 'table' then cb(nil, tr('no_response')); return end
           read_headers(resp)
           local code = tonumber(resp.status) or tonumber(resp.code)
           local data
@@ -249,9 +465,9 @@ local function request(method, path, body, label, timeout, cb, save)
             if resp.saved == true then
               cb({ saved = true }, nil, code)
             else
-              local why = tostring(resp.err or resp.error or 'non enregistré')
-              if why == 'limit_exceeded' then why = 'fichier trop gros pour la liseuse (plus de 8 Mo)' end
-              cb(nil, 'Enregistrement impossible : ' .. why, code)
+              local reason = tostring(resp.err or resp.error or tr('not_saved'))
+              if reason == 'limit_exceeded' then reason = tr('over_limit') end
+              cb(nil, tr('save_failed', reason), code)
             end
             return
           end
@@ -260,31 +476,31 @@ local function request(method, path, body, label, timeout, cb, save)
             if okj and type(d) == 'table' then data = d end
           end
           if not code then
-            cb(nil, 'Pas de réponse : ' .. tostring(resp.err or resp.error or 'réseau indisponible'))
+            cb(nil, tr('no_response_why', tostring(resp.err or resp.error or tr('network_down'))))
           elseif code >= 400 then
             local msg = data and (str(data.error) or str(data.message)) or nil
-            cb(nil, msg or ('Erreur HTTP ' .. code), code)
+            cb(nil, msg or tr('http_error', code), code)
           else
             cb(data or {}, nil, code)
           end
         end)
-        if not okh then status = 'Erreur : ' .. tostring(e) end
+        if not okh then status = tr('error', tostring(e)) end
         refresh()
       end)
   end)
   if not ok or not job then
     busy = nil
-    -- diagnostic : la liseuse a refusé la requête avant de l'envoyer. On réessaie sans
-    -- cookie (la réponse est ignorée) pour savoir si c'est l'en-tête Cookie ou l'adresse.
-    local diag = 'Refus ' .. tostring((not ok and job) or why or 'inconnu') ..
-      ' · ' .. method .. ' ' .. #(cfg.url .. path) .. ' o · délai ' .. tostring(timeout)
+    -- Diagnostics (kept in English): the reader refused the request before sending it. It is
+    -- tried again without the cookie (answer ignored) to tell the Cookie header from the URL.
+    local diag = 'Refused: ' .. tostring((not ok and job) or why or 'unknown') ..
+      ' · ' .. method .. ' ' .. #(cfg.url .. path) .. ' B · timeout ' .. tostring(timeout)
     if ck then
       headers['Cookie'] = nil
       local ok2, job2 = pcall(function()
         return ctx.net:request({ url = cfg.url .. path, method = method, body = payload, headers = headers, timeout_ms = timeout },
           function() end)
       end)
-      diag = diag .. ' · cookie ' .. #ck .. ' o · sans cookie : ' .. ((ok2 and job2) and 'accepté' or 'refusé')
+      diag = diag .. ' · cookie ' .. #ck .. ' B · without cookie: ' .. ((ok2 and job2) and 'accepted' or 'refused')
     end
     cb(nil, diag .. ' · ' .. path)
   end
@@ -292,44 +508,43 @@ local function request(method, path, body, label, timeout, cb, save)
 end
 
 local function login(cb)
-  if cfg.user == '' or cfg.pass == '' then
-    cb(false, 'Identifiant ou mot de passe manquant : ouvre Réglages.'); return
-  end
+  if cfg.user == '' or cfg.pass == '' then cb(false, tr('missing_creds')); return end
   jar = {}
   request('POST', '/api/auth/login', { username = cfg.user, password = cfg.pass, remember_me = true },
-    'Connexion…', 30000, function(data, err)
-      if not data then cb(false, 'Connexion refusée : ' .. tostring(err)); return end
+    tr('signing_in'), 30000, function(data, err)
+      if not data then cb(false, tr('login_refused', tostring(err))); return end
       if not cookie_header() then
-        cb(false, "Connecté, mais aucun cookie de session reçu (en-têtes : " ..
-          (seen_headers ~= '' and seen_headers or 'aucun') .. ').')
+        cb(false, tr('no_cookie', seen_headers ~= '' and seen_headers or tr('none')))
         return
       end
       cb(true)
     end)
 end
 
--- requête authentifiée : se connecte une fois si le serveur répond 401
+-- an authenticated request: signs in once when the server answers 401.
+-- Shelfmark locks an account for 30 minutes after 10 failed sign-ins, so never loop here.
 local function api(method, path, body, label, timeout, cb, save)
   request(method, path, body, label, timeout, function(data, err, code)
     if code ~= 401 then cb(data, err, code); return end
     login(function(ok, why)
       if not ok then cb(nil, why, 401); return end
       request(method, path, body, label, timeout, function(d2, e2, c2)
-        if c2 == 401 then
-          cb(nil, "Session refusée après connexion : le cookie n'est pas renvoyé par la liseuse.", 401)
-        else
-          cb(d2, e2, c2)
-        end
+        if c2 == 401 then cb(nil, tr('session_refused'), 401) else cb(d2, e2, c2) end
       end, save)
     end)
   end, save)
 end
 
------------------------------------------------------------------- actions
+------------------------------------------------------------------ search and queue
 
-local STATUS_FR = { queued = 'en attente', resolving = 'préparation', locating = 'recherche du fichier',
-                    downloading = 'téléchargement', complete = 'terminé', error = 'échec', cancelled = 'annulé' }
 local STATUS_ORDER = { downloading = 1, resolving = 2, locating = 3, queued = 4, error = 5, complete = 6, cancelled = 7 }
+
+local function status_label(st)
+  local key = 'st_' .. tostring(st)
+  local s = tr(key)
+  if s == key then return tostring(st) end
+  return s
+end
 
 local function authors_of(b)
   local a = val(b.authors)
@@ -341,7 +556,7 @@ local function authors_of(b)
   return nil, nil
 end
 
--- le titre d'un livre dans la langue choisie dans Réglages, s'il existe dans cette langue
+-- a book's title in the book language chosen in Settings, when it exists in that language
 local function book_title(b)
   if cfg.lang == 'fr' and b.title_fr then return b.title_fr end
   if cfg.lang == 'en' and b.title_en then return b.title_en end
@@ -353,7 +568,7 @@ local function do_search(q)
   if q == '' then return end
   query, status = q, nil
   api('GET', '/api/metadata/search?content_type=ebook&limit=20&query=' .. urlencode(q), nil,
-    'Recherche…', 45000, function(data, err)
+    tr('searching'), 45000, function(data, err)
       if not data then status = err; return end
       books = {}
       local list = val(data.books)
@@ -380,28 +595,28 @@ local function do_search(q)
       end
       pcall(function() ctx:gc() end)
       book_page, screen = 1, 'books'
-      status = #books == 0 and 'Aucun livre trouvé.' or nil
+      status = #books == 0 and tr('no_books') or nil
     end)
 end
 
 local function ask_search()
   pcall(function()
-    ctx.input:text({ title = 'Titre, auteur…', text = query, max_bytes = 200 }, function(_, v)
+    ctx.input:text({ title = tr('search_prompt'), text = query, max_bytes = 200 }, function(_, v)
       do_search(v or '')
       refresh()
     end)
   end)
 end
 
--- Les sources de téléchargement du serveur (Prowlarr, Anna's Archive…), celle par défaut
--- en tête de sélection. Sans source précise, Shelfmark les interroge toutes et la plus
--- lente fait dépasser le délai : on en interroge donc une seule à la fois.
+-- The server's release sources (Prowlarr, Anna's Archive…), the default one selected first.
+-- Without a source Shelfmark searches them all and the slowest one runs past the timeout, so
+-- one source is searched at a time.
 local function load_sources(cb)
   if sources then cb(); return end
-  api('GET', '/api/config', nil, 'Lecture de la configuration…', 30000, function(conf, err)
+  api('GET', '/api/config', nil, tr('reading_config'), 30000, function(conf, err)
     if not conf then status = err; return end
     local default = str(conf.default_release_source)
-    api('GET', '/api/release-sources', nil, 'Lecture des sources…', 30000, function(list, err2)
+    api('GET', '/api/release-sources', nil, tr('reading_sources'), 30000, function(list, err2)
       if not list then status = err2; return end
       local out = {}
       for i = 1, #list do
@@ -426,7 +641,7 @@ end
 
 local function fetch_releases(b)
   local src = sources and sources[source_idx]
-  -- langue choisie dans Réglages : on filtre les sources et on cherche avec le titre traduit
+  -- book language chosen in Settings: releases are filtered and searched by the translated title
   local title = book_title(b)
   if title == b.title then title = b.search_title or b.title end
   local path = '/api/releases?content_type=ebook&provider=' .. urlencode(b.provider) .. '&book_id=' .. urlencode(b.id) ..
@@ -434,9 +649,9 @@ local function fetch_releases(b)
   if b.author then path = path .. '&author=' .. urlencode(b.author) end
   if cfg.lang ~= '' then path = path .. '&languages=' .. cfg.lang end
   if src then path = path .. '&source=' .. urlencode(src.name) end
-  api('GET', path, nil, 'Recherche sur ' .. (src and src.label or 'les sources') .. '…', 60000, function(data, err)
+  api('GET', path, nil, tr('searching_on', src and src.label or tr('all_sources')), 60000, function(data, err)
     if not data then
-      releases, rel_page, screen = {}, 1, 'releases'    -- on reste sur l'écran pour changer de source
+      releases, rel_page, screen = {}, 1, 'releases'    -- stay on the screen to switch source
       status = err
       return
     end
@@ -452,13 +667,13 @@ local function fetch_releases(b)
         end
       end
     end
-    releases = epub                                       -- les EPUB d'abord
+    releases = epub                                       -- EPUB first
     for i = 1, #other do releases[#releases + 1] = other[i] end
     pcall(function() ctx:gc() end)
     rel_page, screen = 1, 'releases'
     if #releases == 0 then
       local errs = val(data.errors)
-      status = (type(errs) == 'table' and str(errs[1])) or 'Rien trouvé pour ce livre sur cette source.'
+      status = (type(errs) == 'table' and str(errs[1])) or tr('no_release')
     end
   end)
 end
@@ -489,9 +704,9 @@ local function queue_release(r)
     content_type = str(r.content_type) or 'ebook', search_mode = 'universal',
   }
   if not is_empty(val(r.extra)) then body.extra = r.extra end
-  api('POST', '/api/releases/download', body, 'Mise en file…', 45000, function(data, err)
+  api('POST', '/api/releases/download', body, tr('queueing'), 45000, function(data, err)
     if not data then status = err; return end
-    pcall(function() ctx.dialog:toast('Ajouté à la file') end)
+    pcall(function() ctx.dialog:toast(tr('queued')) end)
     load_queue()
   end)
 end
@@ -499,16 +714,16 @@ end
 local function confirm_release(r)
   local line = (str(r.format) or '?'):upper() .. (str(r.size) and (' · ' .. str(r.size)) or '')
   local ok = pcall(function()
-    ctx.dialog:confirm({ title = 'Télécharger ?', text = (cur_book and book_title(cur_book) or str(r.title) or '') .. '\n' .. line },
+    ctx.dialog:confirm({ title = tr('download_q'), text = (cur_book and book_title(cur_book) or str(r.title) or '') .. '\n' .. line },
       function(_, yes)
         if yes then queue_release(r) end
         refresh()
       end)
   end)
-  if not ok then queue_release(r) end                    -- pas de boîte de dialogue : on y va
+  if not ok then queue_release(r) end                    -- no dialog available: go ahead
 end
 
--- les tâches d'une réponse { état = { id = tâche } } ajoutées à out (sans doublon)
+-- the tasks of a { state = { id = task } } answer, added to out (no duplicates)
 local function collect_tasks(buckets, out, seen)
   if type(buckets) ~= 'table' then return end
   for st, group in pairs(buckets) do
@@ -518,7 +733,7 @@ local function collect_tasks(buckets, out, seen)
           seen[tostring(tid)] = true
           out[#out + 1] = {
             id = tostring(tid), status = str(t.status) or tostring(st),
-            title = str(t.title) or '(sans titre)', author = str(t.author),
+            title = str(t.title) or tr('untitled'), author = str(t.author),
             format = str(t.format), size = str(t.size),
             progress = tonumber(val(t.progress)), message = str(t.status_message),
             added = tonumber(val(t.added_time)) or 0,
@@ -533,7 +748,7 @@ end
 
 load_queue = function()
   status = nil
-  api('GET', '/api/activity/snapshot', nil, 'Lecture de la file…', 30000, function(data, err)
+  api('GET', '/api/activity/snapshot', nil, tr('reading_queue'), 30000, function(data, err)
     if not data then status = err; screen = 'queue'; return end
     tasks = {}
     collect_tasks(val(data.status) or data, tasks, {})
@@ -545,26 +760,30 @@ load_queue = function()
     end)
     pcall(function() ctx:gc() end)
     task_page, screen = 1, 'queue'
-    if #tasks == 0 then status = 'La file est vide.' end
+    if #tasks == 0 then status = tr('queue_empty') end
   end)
 end
 
------------------------------------------------------------------- livres téléchargés
+------------------------------------------------------------------ downloaded books
 
-local ACCENTS = { ['à'] = 'a', ['â'] = 'a', ['ä'] = 'a', ['á'] = 'a', ['ç'] = 'c', ['é'] = 'e', ['è'] = 'e', ['ê'] = 'e',
-                  ['ë'] = 'e', ['î'] = 'i', ['ï'] = 'i', ['í'] = 'i', ['ô'] = 'o', ['ö'] = 'o', ['ó'] = 'o', ['ù'] = 'u',
-                  ['û'] = 'u', ['ü'] = 'u', ['ú'] = 'u', ['ñ'] = 'n', ['œ'] = 'oe', ['æ'] = 'ae',
-                  ['À'] = 'A', ['Â'] = 'A', ['Ç'] = 'C', ['É'] = 'E', ['È'] = 'E', ['Ê'] = 'E', ['Î'] = 'I', ['Ô'] = 'O',
-                  ['Ù'] = 'U', ['Û'] = 'U', ['Œ'] = 'OE' }
+local ACCENTS = { ['à'] = 'a', ['â'] = 'a', ['ä'] = 'a', ['á'] = 'a', ['ã'] = 'a', ['å'] = 'a', ['ç'] = 'c',
+                  ['é'] = 'e', ['è'] = 'e', ['ê'] = 'e', ['ë'] = 'e', ['î'] = 'i', ['ï'] = 'i', ['í'] = 'i',
+                  ['ì'] = 'i', ['ô'] = 'o', ['ö'] = 'o', ['ó'] = 'o', ['ò'] = 'o', ['õ'] = 'o', ['ø'] = 'o',
+                  ['ù'] = 'u', ['û'] = 'u', ['ü'] = 'u', ['ú'] = 'u', ['ñ'] = 'n', ['ß'] = 'ss', ['œ'] = 'oe',
+                  ['æ'] = 'ae', ['ý'] = 'y', ['ÿ'] = 'y',
+                  ['À'] = 'A', ['Â'] = 'A', ['Ä'] = 'A', ['Á'] = 'A', ['Å'] = 'A', ['Ç'] = 'C', ['É'] = 'E',
+                  ['È'] = 'E', ['Ê'] = 'E', ['Ë'] = 'E', ['Î'] = 'I', ['Ï'] = 'I', ['Í'] = 'I', ['Ô'] = 'O',
+                  ['Ö'] = 'O', ['Ó'] = 'O', ['Ø'] = 'O', ['Ù'] = 'U', ['Û'] = 'U', ['Ü'] = 'U', ['Ú'] = 'U',
+                  ['Ñ'] = 'N', ['Œ'] = 'OE', ['Æ'] = 'AE' }
 
--- un nom de fichier sans espace ni caractère spécial (les fichiers d'app n'en acceptent pas)
+-- a file name with no space or special character (app files accept nothing else)
 local function file_name(t)
   local base = t.title
   if t.author then base = t.author .. ' - ' .. base end
   base = base:gsub('[\xC3\xC5][\x80-\xBF]', function(c) return ACCENTS[c] or '' end)
   base = base:gsub('[\x80-\xFF]', ''):gsub('[^%w%-]+', '_'):gsub('^_+', ''):gsub('_+$', '')
   if #base > 60 then base = base:sub(1, 60):gsub('_+$', '') end
-  if base == '' then base = 'livre' end
+  if base == '' then base = 'book' end
   local ext = (t.format or 'epub'):lower():gsub('[^%w]', '')
   if ext == '' then ext = 'epub' end
   return base .. '.' .. ext
@@ -581,7 +800,7 @@ local function files_folder()
   return 'AppFiles/shelfmark'
 end
 
--- fetched.txt : les identifiants des livres déjà récupérés, un par ligne
+-- fetched.txt: the ids of the books already fetched, one a line
 local fetched
 
 local function load_fetched()
@@ -604,9 +823,9 @@ local function mark_library()
   for i = 1, #library do library[i].here = fetched[library[i].id] or on_reader(library[i].file) end
 end
 
--- Les dossiers de la carte où ranger le livre, par ordre de préférence. Une app ne voit que son
--- propre dossier (AppFiles/<app>) et ceux que ctx.files:folder veut bien lui ouvrir (permission
--- « folders ») : seul « Public » est documenté, « Pushed Books » est tenté au cas où.
+-- The card folders a book may go to, best first. An app only sees its own folder
+-- (AppFiles/<app>) and those ctx.files:folder opens for it (permission "folders", API 2.31).
+-- Only "Public" is documented by the community; "Pushed Books" works on API 2.41.
 local DEST_FOLDERS = { 'Pushed Books', 'Public' }
 
 local function dest_folder()
@@ -618,15 +837,15 @@ local function dest_folder()
   return nil
 end
 
--- Déplace le livre du dossier de l'app vers un dossier de la carte, par morceaux de 64 Ko
--- (une app ne peut pas lire plus par appel, ni tenir le livre entier en mémoire).
--- done(chemin) si c'est fait, done(nil, raison) si le livre reste dans le dossier de l'app.
+-- Moves the book from the app's folder to a card folder, 64 KB at a time (an app cannot read
+-- more per call, nor hold the whole book in memory).
+-- done(path) when moved, done(nil, reason) when the book stays in the app's folder.
 local function move_to_folder(t, done)
   local dest, dname = dest_folder()
-  if not dest then done(nil, 'aucun dossier de la carte accessible'); return end
+  if not dest then done(nil, tr('no_folder')); return end
   local oks, total = pcall(function() return ctx.files:size(t.file) end)
   total = oks and tonumber(total) or nil
-  if not total or total <= 0 then done(nil, 'taille du fichier inconnue'); return end
+  if not total or total <= 0 then done(nil, tr('size_unknown')); return end
   local name = t.file:gsub('_', ' ')
   local pos = 0
   local function stop(where, why)
@@ -638,13 +857,13 @@ local function move_to_folder(t, done)
   step = function()
     pcall(function() ctx.budget:extend() end)
     local okr, chunk = pcall(function() return ctx.files:read(t.file, pos, 65536) end)
-    if not okr or type(chunk) ~= 'string' or #chunk == 0 then stop(nil, 'lecture impossible'); return end
+    if not okr or type(chunk) ~= 'string' or #chunk == 0 then stop(nil, tr('read_failed')); return end
     local okw, r, e = pcall(function()
       if pos == 0 then return dest:write(name, chunk) end
       return dest:append(name, chunk)
     end)
     if not okw or not r then
-      stop(nil, 'écriture refusée dans ' .. dname .. ' (' .. tostring((not okw and r) or e or '?') .. ')')
+      stop(nil, tr('write_refused', dname, tostring((not okw and r) or e or '?')))
       return
     end
     pos = pos + #chunk
@@ -654,27 +873,27 @@ local function move_to_folder(t, done)
         pcall(function() ctx.files:remove(t.file) end)
         stop(dname .. '/' .. name)
       else
-        stop(nil, 'copie incomplète dans ' .. dname)
+        stop(nil, tr('copy_incomplete', dname))
       end
       return
     end
-    busy, busy_since = 'Copie vers ' .. dname .. '… ' .. (pos * 100 // total) .. ' %', now_ms()
+    busy, busy_since = tr('copying', dname) .. ' ' .. (pos * 100 // total) .. ' %', now_ms()
     refresh()
     local oka, h = pcall(function() return ctx:after(30, step) end)
     if not (oka and h) then step() end
   end
-  busy, busy_since, busy_timeout = 'Copie vers ' .. dname .. '…', now_ms(), 120000
+  busy, busy_since, busy_timeout = tr('copying', dname), now_ms(), 120000
   step()
 end
 
 local function load_library()
   status = nil
-  api('GET', '/api/activity/snapshot', nil, 'Lecture des livres…', 30000, function(data, err)
+  api('GET', '/api/activity/snapshot', nil, tr('reading_books'), 30000, function(data, err)
     if not data then status = err; screen = 'library'; return end
     local all, seen = {}, {}
     collect_tasks(val(data.status) or data, all, seen)
-    -- l'historique : les téléchargements retirés de la liste d'activité
-    api('GET', '/api/activity/history?limit=50', nil, "Lecture de l'historique…", 30000, function(rows)
+    -- the history: downloads dismissed from the activity list
+    api('GET', '/api/activity/history?limit=50', nil, tr('reading_history'), 30000, function(rows)
       if type(rows) == 'table' then
         for i = 1, #rows do
           local row = rows[i]
@@ -700,12 +919,12 @@ local function load_library()
       mark_library()
       pcall(function() ctx:gc() end)
       lib_page, screen = 1, 'library'
-      status = #library == 0 and 'Aucun livre téléchargé disponible sur le serveur.' or nil
+      status = #library == 0 and tr('no_library') or nil
     end)
   end)
 end
 
--- taille « 6.0 MB » en Mo, ou nil
+-- a size such as "6.0 MB" in megabytes, or nil
 local function size_mb(s)
   local n, unit = tostring(s or ''):match('([%d%.]+)%s*(%a+)')
   n = tonumber(n)
@@ -719,9 +938,9 @@ end
 
 local function fetch_book(t)
   status = nil
-  api('GET', '/api/localdownload?id=' .. urlencode(t.id), nil, 'Téléchargement sur la liseuse…', 60000, function(data, err)
+  api('GET', '/api/localdownload?id=' .. urlencode(t.id), nil, tr('fetching'), 60000, function(data, err)
     if not data then
-      pcall(function() ctx.files:remove(t.file) end)     -- pas de fichier à moitié écrit
+      pcall(function() ctx.files:remove(t.file) end)     -- no half-written file
       status = err
       mark_library()
       return
@@ -729,11 +948,11 @@ local function fetch_book(t)
     remember_fetched(t.id)
     mark_library()
     move_to_folder(t, function(where, why)
-      pcall(function() ctx.dialog:toast('Livre enregistré') end)
+      pcall(function() ctx.dialog:toast(tr('saved_toast')) end)
       if where then
-        status = 'Enregistré : ' .. where
+        status = tr('saved', where)
       else
-        status = 'Enregistré : ' .. files_folder() .. '/' .. t.file .. ' — pas déplacé : ' .. tostring(why) .. '.'
+        status = tr('saved_not_moved', files_folder() .. '/' .. t.file, tostring(why))
       end
     end)
   end, t.file)
@@ -741,13 +960,10 @@ end
 
 local function confirm_fetch(t)
   local mb = size_mb(t.size)
-  if mb and mb > 8 then
-    status = 'Trop gros pour être récupéré ici (' .. t.size .. ', limite 8 Mo) : passe par le catalogue OPDS.'
-    return
-  end
+  if mb and mb > 8 then status = tr('too_big', t.size); return end
   local line = (t.format or '?'):upper() .. (t.size and (' · ' .. t.size) or '')
   local ok = pcall(function()
-    ctx.dialog:confirm({ title = t.here and 'Récupérer à nouveau ?' or 'Récupérer sur la liseuse ?', text = t.title .. '\n' .. line },
+    ctx.dialog:confirm({ title = tr(t.here and 'fetch_again_q' or 'fetch_q'), text = t.title .. '\n' .. line },
       function(_, yes)
         if yes then fetch_book(t) end
         refresh()
@@ -756,14 +972,17 @@ local function confirm_fetch(t)
   if not ok then fetch_book(t) end
 end
 
+------------------------------------------------------------------ settings
+
 local function edit_setting(key, title)
   pcall(function()
     ctx.input:text({ title = title, text = cfg[key], max_bytes = 256 }, function(_, v)
       v = trim(v or '')
       if key == 'url' then v = normalize_url(v) end
-      if key == 'pass' and v == '' then refresh(); return end   -- vide : on garde l'ancien
+      if key == 'pass' and v == '' then refresh(); return end   -- empty: keep the old one
       cfg[key] = v
       jar = {}; save_jar()
+      sources = nil                                              -- another server, other sources
       save_cfg()
       status = nil
       refresh()
@@ -771,8 +990,13 @@ local function edit_setting(key, title)
   end)
 end
 
-local LANG_LABEL = { [''] = 'Réglage du serveur', fr = 'Français', en = 'Anglais' }
 local LANG_NEXT = { [''] = 'fr', fr = 'en', en = '' }
+
+local function lang_label()
+  if cfg.lang == 'fr' then return tr('lang_fr') end
+  if cfg.lang == 'en' then return tr('lang_en') end
+  return tr('lang_server')
+end
 
 local function next_lang()
   cfg.lang = LANG_NEXT[cfg.lang] or ''
@@ -780,24 +1004,38 @@ local function next_lang()
   status = nil
 end
 
+local function ui_label()
+  if cfg.ui == '' then return tr('ui_auto') end
+  return UI_NAMES[cfg.ui] or cfg.ui
+end
+
+local function next_ui()
+  local at = 1
+  for i = 1, #UI_ORDER do if UI_ORDER[i] == cfg.ui then at = i end end
+  cfg.ui = UI_ORDER[at % #UI_ORDER + 1]
+  save_cfg()
+  pick_ui()
+  status = nil
+end
+
 local function test_login()
   status = nil
   login(function(ok, why)
     if not ok then status = why; return end
-    request('GET', '/api/auth/check', nil, 'Vérification…', 30000, function(data, err)
-      if not data then status = 'Vérification impossible : ' .. tostring(err)
-      elseif val(data.authenticated) == true then status = 'Connecté en tant que ' .. (str(data.username) or cfg.user) .. '.'
-      else status = "Le serveur ne reconnaît pas la session : le cookie n'est pas renvoyé par la liseuse." end
+    request('GET', '/api/auth/check', nil, tr('checking'), 30000, function(data, err)
+      if not data then status = tr('check_failed', tostring(err))
+      elseif val(data.authenticated) == true then status = tr('signed_in_as', str(data.username) or cfg.user)
+      else status = tr('not_recognized') end
     end)
   end)
 end
 
------------------------------------------------------------------- dessin
+------------------------------------------------------------------ drawing
 
-local M = 16                              -- marge
-local HEAD = 60                           -- hauteur de l'en-tête
+local M = 16                              -- margin
+local HEAD = 60                           -- header height
 local ROW_H = 92
-local FOOT = 150                          -- bas d'écran : pagination + message
+local FOOT = 150                          -- bottom of the screen: paging and message
 
 local function text(x, y, s, name) g:text(x, y, s, { font = font(name or 'medium') }) end
 
@@ -815,7 +1053,7 @@ local function go(target)
   return function() screen, status = target, nil end
 end
 
--- reserve : largeur gardée à droite pour un bouton
+-- reserve: width kept free on the right for a button
 local function header(title, back, reserve)
   local x = M
   if back then
@@ -837,7 +1075,7 @@ local function rows_per_page() return math.max(1, (H - HEAD - FOOT) // ROW_H) en
 
 local function page_count(n) return math.max(1, (n + rows_per_page() - 1) // rows_per_page()) end
 
--- liste paginée : row(item) rend deux lignes de texte, on_tap(item) réagit au toucher
+-- a paged list: row(item) gives up to three lines of text, on_tap(item) reacts to a tap
 local function list(items, page, row, on_tap, set_page)
   local per = rows_per_page()
   local pages = page_count(#items)
@@ -855,10 +1093,10 @@ local function list(items, page, row, on_tap, set_page)
   end
   if pages > 1 then
     local y, bw = H - FOOT + 14, 120
-    if page > 1 then button(M, y, bw, 48, 'Préc.', function() set_page(page - 1) end) end
+    if page > 1 then button(M, y, bw, 48, tr('prev'), function() set_page(page - 1) end) end
     local s = page .. ' / ' .. pages
     text((W - width('medium', s)) // 2, y + 12, s, 'medium')
-    if page < pages then button(W - M - bw, y, bw, 48, 'Suiv.', function() set_page(page + 1) end) end
+    if page < pages then button(W - M - bw, y, bw, 48, tr('next'), function() set_page(page + 1) end) end
   end
 end
 
@@ -867,20 +1105,20 @@ local function draw_home()
   local y = HEAD + 30
   g:rect(M, y, W - 2 * M, 64)
   g:rect(M + 2, y + 2, W - 2 * M - 4, 60)
-  text(M + 14, y + 20, fit(query ~= '' and query or 'Rechercher un livre…', 'medium', W - 2 * M - 28), 'medium')
+  text(M + 14, y + 20, fit(query ~= '' and query or tr('search_hint'), 'medium', W - 2 * M - 28), 'medium')
   hit(M, y, W - 2 * M, 64, ask_search)
   y = y + 100
   if #books > 0 then
-    button(M, y, W - 2 * M, 60, 'Derniers résultats (' .. #books .. ')', go('books'))
+    button(M, y, W - 2 * M, 60, tr('last_results', #books), go('books'))
     y = y + 80
   end
-  button(M, y, W - 2 * M, 60, 'Livres téléchargés', load_library)
+  button(M, y, W - 2 * M, 60, tr('library'), load_library)
   y = y + 80
-  button(M, y, W - 2 * M, 60, 'File de téléchargement', load_queue)
+  button(M, y, W - 2 * M, 60, tr('queue'), load_queue)
   y = y + 80
-  button(M, y, W - 2 * M, 60, 'Réglages', go('settings'))
+  button(M, y, W - 2 * M, 60, tr('settings'), go('settings'))
   if cfg.url == '' then
-    local lines = wrap("Commence par indiquer l'adresse du serveur et ton compte dans Réglages.", 'small', W - 2 * M, 3)
+    local lines = wrap(tr('first_run'), 'small', W - 2 * M, 3)
     for i = 1, #lines do text(M, y + 90 + (i - 1) * 22, lines[i], 'small') end
   end
 end
@@ -888,11 +1126,11 @@ end
 local function draw_books()
   header(query, go('home'))
   list(books, book_page, function(b)
-    local l2 = b.authors or 'Auteur inconnu'
-    if b.year then l2 = l2 .. ' · ' .. tostring(b.year):gsub('%.0$', '') end
     local shown = book_title(b)
-    local l3 = b.series_name and ('Série : ' .. b.series_name) or b.subtitle
-    if shown ~= b.title then l3 = 'Titre original : ' .. b.title end
+    local l2 = b.authors or tr('unknown_author')
+    if b.year then l2 = l2 .. ' · ' .. num(b.year) end
+    local l3 = b.series_name and tr('series', b.series_name) or b.subtitle
+    if shown ~= b.title then l3 = tr('original_title', b.title) end
     return shown, l2, l3
   end, open_book, function(p) book_page = p end)
 end
@@ -900,66 +1138,71 @@ end
 local function draw_releases()
   local src = sources and sources[source_idx]
   local many = sources and #sources > 1
-  header(cur_book and book_title(cur_book) or 'Sources', go('books'), src and 170 or 0)
+  header(cur_book and book_title(cur_book) or tr('sources_title'), go('books'), src and 170 or 0)
   if src then
-    -- la source interrogée ; toucher pour passer à la suivante
+    -- the source being searched; a tap moves on to the next one
     button(W - M - 160, 10, 160, 40, src.label .. (many and ' >' or ''), next_source, 'small')
   end
   list(releases, rel_page, function(r)
     local parts = { (str(r.format) or '?'):upper() }
     if str(r.size) then parts[#parts + 1] = str(r.size) end
     if str(r.language) then parts[#parts + 1] = str(r.language) end
-    if tonumber(val(r.seeders)) then parts[#parts + 1] = tostring(val(r.seeders)):gsub('%.0$', '') .. ' sources' end
-    return str(r.title) or '(sans titre)', table.concat(parts, ' · '), str(r.indexer) or str(r.source)
+    if tonumber(val(r.seeders)) then parts[#parts + 1] = tr('seeders', num(val(r.seeders))) end
+    return str(r.title) or tr('untitled'), table.concat(parts, ' · '), str(r.indexer) or str(r.source)
   end, confirm_release, function(p) rel_page = p end)
 end
 
 local function draw_queue()
-  header('File', go('home'), 160)
+  header(tr('queue_title'), go('home'), 160)
   list(tasks, task_page, function(t)
-    local l2 = STATUS_FR[t.status] or t.status
+    local l2 = status_label(t.status)
     if t.status == 'downloading' and t.progress then l2 = l2 .. ' ' .. math.floor(t.progress) .. ' %' end
     if t.format then l2 = l2 .. ' · ' .. t.format:upper() end
     if t.size then l2 = l2 .. ' · ' .. t.size end
     return t.title, l2, t.message or t.author
   end, nil, function(p) task_page = p end)
-  button(W - M - 150, 10, 150, 40, 'Actualiser', load_queue, 'small')
+  button(W - M - 150, 10, 150, 40, tr('refresh'), load_queue, 'small')
 end
 
 local function draw_library()
-  header('Livres téléchargés', go('home'))
+  header(tr('library'), go('home'))
   list(library, lib_page, function(t)
     local parts = {}
     if t.author then parts[#parts + 1] = t.author end
     if t.format then parts[#parts + 1] = t.format:upper() end
     if t.size then parts[#parts + 1] = t.size end
-    return t.title, table.concat(parts, ' · '), t.here and 'Déjà sur la liseuse' or 'Toucher pour récupérer'
+    return t.title, table.concat(parts, ' · '), tr(t.here and 'on_reader' or 'tap_fetch')
   end, confirm_fetch, function(p) lib_page = p end)
 end
 
 local function draw_settings()
-  header('Réglages', go('home'))
-  local y = HEAD + 20
+  header(tr('settings'), go('home'))
+  local y = HEAD + 14
   local function row(label, value, key, title)
     text(M, y, label, 'small')
-    g:rect(M, y + 24, W - 2 * M, 52)
-    text(M + 12, y + 38, fit(value ~= '' and value or '(vide — toucher pour saisir)', 'medium', W - 2 * M - 24), 'medium')
-    hit(M, y + 24, W - 2 * M, 52, function() edit_setting(key, title) end)
-    y = y + 96
+    g:rect(M, y + 24, W - 2 * M, 48)
+    text(M + 12, y + 36, fit(value ~= '' and value or tr('empty'), 'medium', W - 2 * M - 24), 'medium')
+    hit(M, y + 24, W - 2 * M, 48, function() edit_setting(key, title) end)
+    y = y + 86
   end
-  row('Adresse du serveur', cfg.url, 'url', 'Adresse (https://…)')
-  row('Identifiant', cfg.user, 'user', 'Identifiant Shelfmark')
-  row('Mot de passe', cfg.pass ~= '' and '••••••••' or '', 'pass', 'Mot de passe Shelfmark')
-  text(M, y, 'Langue des livres recherchés (toucher pour changer)', 'small')
-  button(M, y + 24, W - 2 * M, 52, LANG_LABEL[cfg.lang] or LANG_LABEL[''], next_lang)
-  y = y + 96
-  button(M, y + 10, W - 2 * M, 60, 'Tester la connexion', test_login)
+  local function choice(label, value, fn)
+    text(M, y, label, 'small')
+    button(M, y + 24, W - 2 * M, 48, value, fn)
+    y = y + 86
+  end
+  row(tr('server_address'), cfg.url, 'url', tr('url_prompt'))
+  row(tr('username'), cfg.user, 'user', tr('user_prompt'))
+  row(tr('password'), cfg.pass ~= '' and '••••••••' or '', 'pass', tr('pass_prompt'))
+  choice(tr('book_lang'), lang_label(), next_lang)
+  choice(tr('ui_lang'), ui_label(), next_ui)
+  button(M, y + 6, W - 2 * M, 56, tr('test_login'), test_login)
   local api_v = ''
   pcall(function() api_v = ' · API ' .. tostring(ctx.api.major) .. '.' .. tostring(ctx.api.minor) end)
-  text(M, y + 90, 'Version ' .. VERSION .. api_v, 'small')
+  text(M, y + 76, tr('version', VERSION) .. api_v, 'small')
 end
 
-local DRAW = { home = draw_home, books = draw_books, releases = draw_releases, queue = draw_queue, library = draw_library, settings = draw_settings }
+local DRAW = { home = draw_home, books = draw_books, releases = draw_releases, queue = draw_queue,
+               library = draw_library, settings = draw_settings }
 
 function on_draw(_, canvas)
   if canvas then g = canvas end
@@ -968,11 +1211,11 @@ function on_draw(_, canvas)
   hits = {}
   g:clear(0)
   local ok, e = pcall(DRAW[screen] or draw_home)
-  if not ok then status = 'Erreur d\'affichage : ' .. tostring(e) end
+  if not ok then status = tr('draw_error', tostring(e)) end
   pcall(footer_message)
 end
 
------------------------------------------------------------------- entrées
+------------------------------------------------------------------ input
 
 local BACK = { books = 'home', releases = 'books', queue = 'home', library = 'home', settings = 'home' }
 
@@ -986,10 +1229,10 @@ end
 
 local function tap(x, y)
   if busy then
-    -- une requête qui n'a jamais répondu ne doit pas bloquer l'app
+    -- a request that never answered must not lock the app
     local t = now_ms()
     if t and busy_since and t - busy_since > (busy_timeout or 30000) + 10000 then
-      busy, busy_since, status = nil, nil, 'Le serveur ne répond pas.'
+      busy, busy_since, status = nil, nil, tr('server_silent')
     end
     return
   end
@@ -1009,10 +1252,12 @@ function on_input(_, ev)
     if ev.type == 'key' then
       local ph = ev.phase or ev.state
       if ev.key == 'back' then
+        -- Back acts on its release; on the home screen it is left to the host (offers to exit)
         if ph ~= nil and ph ~= 'up' then return end
         if BACK[screen] then screen, status = BACK[screen], nil else handled = false end
         return
       end
+      -- side buttons send more than one event a press: ignore releases and quick repeats
       if ph ~= nil and ph ~= 'down' then return end
       local t = now_ms()
       if t and last_key == ev.key and last_key_ms and t - last_key_ms < 250 then return end
@@ -1035,7 +1280,7 @@ function on_input(_, ev)
     elseif gesture == 'swipe_right' then turn_page(-1)
     elseif gesture == 'tap' or gesture == 'double_tap' or gesture == nil then tap(x or 0, y or 0) end
   end)
-  if not ok then status = 'Erreur : ' .. tostring(e) end
+  if not ok then status = tr('error', tostring(e)) end
   refresh()
   return handled
 end
@@ -1043,11 +1288,12 @@ end
 function on_load()
   pcall(sync_screen)
   pcall(load_cfg)
+  pcall(pick_ui)
   if cfg.url == '' then screen = 'settings' end
 end
 
 function on_resume() refresh() end
 
 function on_leave()
-  pcall(function() ctx.net:keep_wifi(1) end)             -- laisse le Wi-Fi s'éteindre
+  pcall(function() ctx.net:keep_wifi(1) end)             -- let Wi-Fi go down
 end

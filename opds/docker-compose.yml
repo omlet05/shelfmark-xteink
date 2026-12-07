@@ -1,0 +1,25 @@
+# OPDS catalog for the books Shelfmark downloads. See docs/opds.md.
+#
+# Either run this file next to opds_server.py:
+#     docker compose up -d
+# or copy the `opds` service into the compose file that already runs Shelfmark.
+
+services:
+  opds:
+    image: python:3.13-alpine
+    container_name: shelfmark-opds
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      OPDS_TITLE: Shelfmark
+      # Set both to protect the catalog with a login (recommended beyond your home network):
+      # OPDS_USER: reader
+      # OPDS_PASSWORD: change-me
+    volumes:
+      - ./opds_server.py:/app/opds_server.py:ro
+      # The folder Shelfmark saves books to (its /books volume), read-only:
+      - ./books:/books:ro
+    ports:
+      - "8085:8085"
+    command: python /app/opds_server.py
