@@ -32,9 +32,9 @@ Wi-Fi: no relay, no companion service, no phone.
 - **Queue a download** on the server and follow it in the **Queue** screen
 - **Downloaded books**: fetch a finished book onto the reader; it lands in `Pushed Books`
   and shows up in the library
-- **Book language** filter for searches (any, English, French)
-- **Interface in English or French**, following the reader's system language unless you
-  choose one in the settings
+- **Book language** filter for searches (any, French, English, Japanese, Chinese)
+- **Interface in English, French, Japanese, Simplified and Traditional Chinese**, following
+  the reader's system language unless you choose one in the settings
 - Session is kept between launches; the app signs in again by itself when it expires
 
 ## Requirements
@@ -66,8 +66,8 @@ Open **Settings** in the app and fill in:
 |---|---|
 | Server address | `https://shelfmark.example.org` or `http://192.168.1.10:8084` |
 | Username / password | your Shelfmark account |
-| Book language | Any, English or French |
-| Interface language | Automatic, English or French |
+| Book language | Server setting, French, English, Japanese or Chinese |
+| Interface language | Automatic, English, Français, 日本語, 简体中文 or 繁體中文 |
 
 Then tap **Test connection**. Shelfmark locks an account for 30 minutes after 10 failed
 logins, so the app never retries a refused password on its own.

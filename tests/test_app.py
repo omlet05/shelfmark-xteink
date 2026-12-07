@@ -361,6 +361,35 @@ def test_interface_language():
     assert "ui=fr" in en.g.store["config.txt"]
 
 
+def test_japanese_and_chinese():
+    cfg = "url=http://h\nuser=omlet\npass=secret\n"
+    for locale, word in (("ja-JP", "設定"), ("zh-CN", "设置"), ("zh", "设置"), ("zh-TW", "設定"),
+                         ("zh-Hant-HK", "下載佇列"), ("zh-Hans-CN", "下载队列")):
+        assert has(App({"config.txt": cfg}, locale=locale).draw(), word), locale
+
+    # the first-run hint has no spaces in Japanese: it must be cut into several short lines
+    first = App(locale="ja-JP")
+    lines = [t for t in first.draw() if "サーバーアドレス" in t or "入力してください" in t]
+    assert len(lines) >= 2, lines
+    assert all(len(t) <= 50 for t in first.draw()), first.draw()
+
+    # the interface language button reaches the new languages and the choice is saved
+    a = App({"config.txt": cfg + "ui=fr\n"}, locale="en-US")
+    a.tap_text("Réglages")
+    texts = a.tap_text("Français")
+    assert has(texts, "表示言語") and has(texts, "日本語"), texts
+    texts = a.tap_text("日本語")
+    assert has(texts, "界面语言") and has(texts, "简体中文"), texts
+    texts = a.tap_text("简体中文")
+    assert has(texts, "介面語言") and "ui=zh-TW" in a.g.store["config.txt"], texts
+
+    # Japanese as book language: sent to the release search, kept across restarts
+    b = App({"config.txt": cfg + "lang=ja\n"}, locale="en-US")
+    b.tap_text("Settings")
+    assert has(b.draw(), "Japanese"), b.draw()
+    assert "lang=ja" in b.g.store["config.txt"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

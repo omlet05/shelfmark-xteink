@@ -1,9 +1,9 @@
 {
   "app_id": "shelfmark",
   "display_name": "Shelfmark",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "omlet",
-  "description": "Search your Shelfmark server for a book, pick a release and queue the download, follow the queue, then fetch finished books straight onto the reader. English and French.",
+  "description": "Search your Shelfmark server for a book, pick a release and queue the download, follow the queue, then fetch finished books straight onto the reader. English, French, Japanese and Chinese.",
   "entry": "index.lua",
   "api": "2.31",
   "permissions": [

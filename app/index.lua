@@ -11,7 +11,7 @@
 -- Lua host reminders: every ctx.* function is a method (call it with ":"), there is no
 -- print/io/os, for-loop variables are const (Lua 5.5), and the heap is 1 MB.
 
-local VERSION = '0.4.0'
+local VERSION = '0.5.0'
 local W, H = 480, 800
 local g                                   -- the canvas, handed to on_draw
 
@@ -36,8 +36,8 @@ local last_key, last_key_ms
 
 ------------------------------------------------------------------ translations
 
--- To add a language: copy the `en` table under a new two-letter key, translate the values and
--- add its name to UI_NAMES. Missing keys fall back to English. {1}, {2} are placeholders.
+-- To add a language: copy the `en` table under a new language code, translate the values and
+-- add the code to UI_ORDER and its name to UI_NAMES. Missing keys fall back to English. {1}, {2} are placeholders.
 local STR = {
   en = {
     no_server = 'No server address: open Settings.',
@@ -117,6 +117,8 @@ local STR = {
     lang_server = 'Server setting',
     lang_fr = 'French',
     lang_en = 'English',
+    lang_ja = 'Japanese',
+    lang_zh = 'Chinese',
     ui_auto = 'Automatic (system)',
     test_login = 'Test connection',
     version = 'Version {1}',
@@ -205,6 +207,8 @@ local STR = {
     lang_server = 'Réglage du serveur',
     lang_fr = 'Français',
     lang_en = 'Anglais',
+    lang_ja = 'Japonais',
+    lang_zh = 'Chinois',
     ui_auto = 'Automatique (système)',
     test_login = 'Tester la connexion',
     version = 'Version {1}',
@@ -215,13 +219,291 @@ local STR = {
     st_queued = 'en attente', st_resolving = 'préparation', st_locating = 'recherche du fichier',
     st_downloading = 'téléchargement', st_complete = 'terminé', st_error = 'échec', st_cancelled = 'annulé',
   },
+  ja = {
+    no_server = 'サーバーアドレスが未設定です。設定を開いてください。',
+    req_prepare = 'リクエストを作成できませんでした。',
+    no_response = 'サーバーから応答がありません。',
+    no_response_why = '応答なし: {1}',
+    network_down = 'ネットワークに接続できません',
+    http_error = 'HTTP エラー {1}',
+    error = 'エラー: {1}',
+    draw_error = '表示エラー: {1}',
+    server_silent = 'サーバーが応答しません。',
+    signing_in = 'サインイン中…',
+    missing_creds = 'ユーザー名またはパスワードが未入力です。設定を開いてください。',
+    login_refused = 'サインインが拒否されました: {1}',
+    no_cookie = 'サインインしましたが、セッション Cookie を受信できませんでした (ヘッダー: {1})。',
+    none = 'なし',
+    session_refused = 'サインイン後にセッションが拒否されました。端末が Cookie を送り返していません。',
+    searching = '検索中…',
+    no_books = '本が見つかりません。',
+    search_prompt = 'タイトル、著者…',
+    reading_config = '設定を読み込み中…',
+    reading_sources = 'ソースを読み込み中…',
+    searching_on = '{1} を検索中…',
+    all_sources = 'すべてのソース',
+    no_release = 'このソースにはこの本がありません。',
+    queueing = 'キューに追加中…',
+    queued = 'キューに追加しました',
+    download_q = 'ダウンロードしますか?',
+    reading_queue = 'キューを読み込み中…',
+    queue_empty = 'キューは空です。',
+    reading_books = '本を読み込み中…',
+    reading_history = '履歴を読み込み中…',
+    no_library = 'サーバーにダウンロード済みの本がありません。',
+    fetching = '端末にダウンロード中…',
+    saved_toast = '本を保存しました',
+    saved = '保存しました: {1}',
+    saved_not_moved = '保存しました: {1} (移動できません: {2})。',
+    too_big = 'ここで取得するには大きすぎます ({1}、上限 8 MB)。OPDS カタログを使ってください。',
+    fetch_q = '端末に取得しますか?',
+    fetch_again_q = 'もう一度取得しますか?',
+    save_failed = '保存できませんでした: {1}',
+    over_limit = 'ファイルが大きすぎます (8 MB 超)',
+    not_saved = '保存されていません',
+    no_folder = 'カードのフォルダーを使用できません',
+    size_unknown = 'ファイルサイズ不明',
+    read_failed = 'ファイルを読み込めません',
+    write_refused = '{1} への書き込みが拒否されました ({2})',
+    copy_incomplete = '{1} へのコピーが不完全です',
+    copying = '{1} にコピー中…',
+    search_hint = '本を検索…',
+    last_results = '前回の結果 ({1})',
+    library = 'ダウンロード済みの本',
+    queue = 'ダウンロードキュー',
+    queue_title = 'キュー',
+    settings = '設定',
+    first_run = 'まず設定でサーバーアドレスとアカウントを入力してください。',
+    prev = '前へ',
+    next = '次へ',
+    unknown_author = '著者不明',
+    series = 'シリーズ: {1}',
+    original_title = '原題: {1}',
+    untitled = '(無題)',
+    seeders = 'シーダー {1}',
+    sources_title = 'ソース',
+    refresh = '更新',
+    on_reader = '端末に保存済み',
+    tap_fetch = 'タップして取得',
+    server_address = 'サーバーアドレス',
+    username = 'ユーザー名',
+    password = 'パスワード',
+    empty = '(未入力 — タップして入力)',
+    url_prompt = 'アドレス (https://…)',
+    user_prompt = 'Shelfmark のユーザー名',
+    pass_prompt = 'Shelfmark のパスワード',
+    book_lang = '検索する本の言語',
+    ui_lang = '表示言語',
+    lang_server = 'サーバーの設定',
+    lang_fr = 'フランス語',
+    lang_en = '英語',
+    lang_ja = '日本語',
+    lang_zh = '中国語',
+    ui_auto = '自動 (システム)',
+    test_login = '接続テスト',
+    version = 'バージョン {1}',
+    checking = '確認中…',
+    check_failed = '確認できませんでした: {1}',
+    signed_in_as = '{1} としてサインインしました。',
+    not_recognized = 'サーバーがセッションを認識しません。端末が Cookie を送り返していません。',
+    st_queued = '待機中', st_resolving = '準備中', st_locating = 'ファイルを検索中',
+    st_downloading = 'ダウンロード中', st_complete = '完了', st_error = '失敗', st_cancelled = 'キャンセル',
+  },
+  zh = {
+    no_server = '未设置服务器地址:请打开设置。',
+    req_prepare = '无法创建请求。',
+    no_response = '服务器没有响应。',
+    no_response_why = '没有响应:{1}',
+    network_down = '网络不可用',
+    http_error = 'HTTP 错误 {1}',
+    error = '错误:{1}',
+    draw_error = '显示错误:{1}',
+    server_silent = '服务器没有响应。',
+    signing_in = '正在登录…',
+    missing_creds = '缺少用户名或密码:请打开设置。',
+    login_refused = '登录被拒绝:{1}',
+    no_cookie = '已登录,但未收到会话 Cookie (标头:{1})。',
+    none = '无',
+    session_refused = '登录后会话被拒绝:阅读器没有发回 Cookie。',
+    searching = '正在搜索…',
+    no_books = '未找到图书。',
+    search_prompt = '书名、作者…',
+    reading_config = '正在读取配置…',
+    reading_sources = '正在读取来源…',
+    searching_on = '正在搜索 {1}…',
+    all_sources = '所有来源',
+    no_release = '此来源没有找到这本书。',
+    queueing = '正在加入队列…',
+    queued = '已加入队列',
+    download_q = '下载吗?',
+    reading_queue = '正在读取队列…',
+    queue_empty = '队列为空。',
+    reading_books = '正在读取图书…',
+    reading_history = '正在读取历史记录…',
+    no_library = '服务器上没有已下载的图书。',
+    fetching = '正在下载到阅读器…',
+    saved_toast = '图书已保存',
+    saved = '已保存:{1}',
+    saved_not_moved = '已保存:{1} (未移动:{2})。',
+    too_big = '文件太大,无法在此获取 ({1},上限 8 MB):请使用 OPDS 书库。',
+    fetch_q = '获取到阅读器吗?',
+    fetch_again_q = '重新获取吗?',
+    save_failed = '无法保存:{1}',
+    over_limit = '文件太大 (超过 8 MB)',
+    not_saved = '未保存',
+    no_folder = '没有可用的存储卡文件夹',
+    size_unknown = '文件大小未知',
+    read_failed = '无法读取文件',
+    write_refused = '无法写入 {1} ({2})',
+    copy_incomplete = '复制到 {1} 不完整',
+    copying = '正在复制到 {1}…',
+    search_hint = '搜索图书…',
+    last_results = '上次的结果 ({1})',
+    library = '已下载的图书',
+    queue = '下载队列',
+    queue_title = '队列',
+    settings = '设置',
+    first_run = '请先在设置中填写服务器地址和账号。',
+    prev = '上一页',
+    next = '下一页',
+    unknown_author = '作者不详',
+    series = '系列:{1}',
+    original_title = '原书名:{1}',
+    untitled = '(无标题)',
+    seeders = '{1} 个做种',
+    sources_title = '来源',
+    refresh = '刷新',
+    on_reader = '已在阅读器上',
+    tap_fetch = '点按获取',
+    server_address = '服务器地址',
+    username = '用户名',
+    password = '密码',
+    empty = '(空 — 点按输入)',
+    url_prompt = '地址 (https://…)',
+    user_prompt = 'Shelfmark 用户名',
+    pass_prompt = 'Shelfmark 密码',
+    book_lang = '搜索图书的语言',
+    ui_lang = '界面语言',
+    lang_server = '服务器设置',
+    lang_fr = '法语',
+    lang_en = '英语',
+    lang_ja = '日语',
+    lang_zh = '中文',
+    ui_auto = '自动 (系统)',
+    test_login = '测试连接',
+    version = '版本 {1}',
+    checking = '正在检查…',
+    check_failed = '检查失败:{1}',
+    signed_in_as = '已登录为 {1}。',
+    not_recognized = '服务器不认可该会话:阅读器没有发回 Cookie。',
+    st_queued = '排队中', st_resolving = '准备中', st_locating = '正在查找文件',
+    st_downloading = '下载中', st_complete = '完成', st_error = '失败', st_cancelled = '已取消',
+  },
+  ['zh-TW'] = {
+    no_server = '尚未設定伺服器位址:請開啟設定。',
+    req_prepare = '無法建立請求。',
+    no_response = '伺服器沒有回應。',
+    no_response_why = '沒有回應:{1}',
+    network_down = '網路無法使用',
+    http_error = 'HTTP 錯誤 {1}',
+    error = '錯誤:{1}',
+    draw_error = '顯示錯誤:{1}',
+    server_silent = '伺服器沒有回應。',
+    signing_in = '正在登入…',
+    missing_creds = '缺少使用者名稱或密碼:請開啟設定。',
+    login_refused = '登入遭拒:{1}',
+    no_cookie = '已登入,但未收到工作階段 Cookie (標頭:{1})。',
+    none = '無',
+    session_refused = '登入後工作階段遭拒:閱讀器沒有傳回 Cookie。',
+    searching = '正在搜尋…',
+    no_books = '找不到書籍。',
+    search_prompt = '書名、作者…',
+    reading_config = '正在讀取設定…',
+    reading_sources = '正在讀取來源…',
+    searching_on = '正在搜尋 {1}…',
+    all_sources = '所有來源',
+    no_release = '此來源找不到這本書。',
+    queueing = '正在加入佇列…',
+    queued = '已加入佇列',
+    download_q = '要下載嗎?',
+    reading_queue = '正在讀取佇列…',
+    queue_empty = '佇列是空的。',
+    reading_books = '正在讀取書籍…',
+    reading_history = '正在讀取歷史紀錄…',
+    no_library = '伺服器上沒有已下載的書籍。',
+    fetching = '正在下載到閱讀器…',
+    saved_toast = '書籍已儲存',
+    saved = '已儲存:{1}',
+    saved_not_moved = '已儲存:{1} (未移動:{2})。',
+    too_big = '檔案太大,無法在此取得 ({1},上限 8 MB):請使用 OPDS 書庫。',
+    fetch_q = '要取得到閱讀器嗎?',
+    fetch_again_q = '要重新取得嗎?',
+    save_failed = '無法儲存:{1}',
+    over_limit = '檔案太大 (超過 8 MB)',
+    not_saved = '未儲存',
+    no_folder = '沒有可用的記憶卡資料夾',
+    size_unknown = '檔案大小不明',
+    read_failed = '無法讀取檔案',
+    write_refused = '無法寫入 {1} ({2})',
+    copy_incomplete = '複製到 {1} 不完整',
+    copying = '正在複製到 {1}…',
+    search_hint = '搜尋書籍…',
+    last_results = '上次的結果 ({1})',
+    library = '已下載的書籍',
+    queue = '下載佇列',
+    queue_title = '佇列',
+    settings = '設定',
+    first_run = '請先在設定中填寫伺服器位址和帳號。',
+    prev = '上一頁',
+    next = '下一頁',
+    unknown_author = '作者不詳',
+    series = '系列:{1}',
+    original_title = '原書名:{1}',
+    untitled = '(無標題)',
+    seeders = '{1} 個做種',
+    sources_title = '來源',
+    refresh = '重新整理',
+    on_reader = '已在閱讀器上',
+    tap_fetch = '點一下取得',
+    server_address = '伺服器位址',
+    username = '使用者名稱',
+    password = '密碼',
+    empty = '(空白 — 點一下輸入)',
+    url_prompt = '位址 (https://…)',
+    user_prompt = 'Shelfmark 使用者名稱',
+    pass_prompt = 'Shelfmark 密碼',
+    book_lang = '搜尋書籍的語言',
+    ui_lang = '介面語言',
+    lang_server = '伺服器設定',
+    lang_fr = '法文',
+    lang_en = '英文',
+    lang_ja = '日文',
+    lang_zh = '中文',
+    ui_auto = '自動 (系統)',
+    test_login = '測試連線',
+    version = '版本 {1}',
+    checking = '正在檢查…',
+    check_failed = '檢查失敗:{1}',
+    signed_in_as = '已登入為 {1}。',
+    not_recognized = '伺服器不認得此工作階段:閱讀器沒有傳回 Cookie。',
+    st_queued = '等候中', st_resolving = '準備中', st_locating = '正在尋找檔案',
+    st_downloading = '下載中', st_complete = '完成', st_error = '失敗', st_cancelled = '已取消',
+  },
 }
 
 -- interface languages offered in Settings, in the order the button cycles through them
-local UI_ORDER = { '', 'en', 'fr' }
-local UI_NAMES = { en = 'English', fr = 'Français' }
+local UI_ORDER = { '', 'en', 'fr', 'ja', 'zh', 'zh-TW' }
+local UI_NAMES = { en = 'English', fr = 'Français', ja = '日本語', zh = '简体中文', ['zh-TW'] = '繁體中文' }
 
 local ui = 'en'                           -- the language in use, a key of STR
+
+-- book languages offered in Settings, with the keys Shelfmark may use for a localized title
+local BOOK_LANGS = {
+  fr = { 'fr', 'fra', 'fre', 'French' },
+  en = { 'en', 'eng', 'English' },
+  ja = { 'ja', 'jpn', 'Japanese' },
+  zh = { 'zh', 'zho', 'chi', 'Chinese' },
+}
 
 -- the interface language: the one chosen in Settings, else the system's, else English
 local function pick_ui()
@@ -229,7 +511,12 @@ local function pick_ui()
   ui = 'en'
   local ok, loc = pcall(function() return ctx.i18n.locale end)
   if ok and type(loc) == 'string' then
-    local code = loc:lower():match('^%a%a')
+    loc = loc:lower()
+    local code = loc:match('^%a%a')
+    -- Chinese: Traditional for Taiwan, Hong Kong, Macau and "Hant", Simplified otherwise
+    if code == 'zh' and (loc:find('tw') or loc:find('hk') or loc:find('mo') or loc:find('hant')) then
+      code = 'zh-TW'
+    end
     if code and STR[code] then ui = code end
   end
 end
@@ -317,9 +604,19 @@ local function wrap(s, name, maxw, max_lines)
     local try = cur == '' and word or (cur .. ' ' .. word)
     if width(name, try) <= maxw then
       cur = try
-    else
+    elseif width(name, word) <= maxw then
       if cur ~= '' then lines[#lines + 1] = cur end
       cur = word
+    else
+      -- a word wider than the line (Chinese and Japanese have no spaces): cut between characters
+      if cur ~= '' then cur = cur .. ' ' end
+      for ch in word:gmatch(utf8.charpattern) do
+        if cur ~= '' and width(name, cur .. ch) > maxw then
+          lines[#lines + 1] = cur
+          cur = ''
+        end
+        cur = cur .. ch
+      end
     end
   end
   if cur ~= '' then lines[#lines + 1] = cur end
@@ -371,7 +668,7 @@ local function load_cfg()
     end
   end
   cfg.url = normalize_url(cfg.url)
-  if cfg.lang ~= 'fr' and cfg.lang ~= 'en' then cfg.lang = '' end
+  if not BOOK_LANGS[cfg.lang] then cfg.lang = '' end
   if not STR[cfg.ui] then cfg.ui = '' end
   local c = read_file('session.txt')
   if c then
@@ -558,9 +855,7 @@ end
 
 -- a book's title in the book language chosen in Settings, when it exists in that language
 local function book_title(b)
-  if cfg.lang == 'fr' and b.title_fr then return b.title_fr end
-  if cfg.lang == 'en' and b.title_en then return b.title_en end
-  return b.title
+  return (b.titles and b.titles[cfg.lang]) or b.title
 end
 
 local function do_search(q)
@@ -587,8 +882,11 @@ local function do_search(q)
             }
             local loc = val(b.titles_by_language)
             if type(loc) == 'table' then
-              books[#books].title_fr = str(loc.fr) or str(loc.fra) or str(loc.French)
-              books[#books].title_en = str(loc.en) or str(loc.eng) or str(loc.English)
+              local titles = {}
+              for code, keys in pairs(BOOK_LANGS) do
+                for k = 1, #keys do titles[code] = titles[code] or str(loc[keys[k]]) end
+              end
+              books[#books].titles = titles
             end
           end
         end
@@ -990,11 +1288,10 @@ local function edit_setting(key, title)
   end)
 end
 
-local LANG_NEXT = { [''] = 'fr', fr = 'en', en = '' }
+local LANG_NEXT = { [''] = 'fr', fr = 'en', en = 'ja', ja = 'zh', zh = '' }
 
 local function lang_label()
-  if cfg.lang == 'fr' then return tr('lang_fr') end
-  if cfg.lang == 'en' then return tr('lang_en') end
+  if BOOK_LANGS[cfg.lang] then return tr('lang_' .. cfg.lang) end
   return tr('lang_server')
 end
 
