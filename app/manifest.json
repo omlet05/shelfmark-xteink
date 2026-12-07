@@ -1,0 +1,13 @@
+{
+  "app_id": "shelfmark",
+  "display_name": "Shelfmark",
+  "version": "0.3.0",
+  "author": "omlet",
+  "description": "Cherche un livre sur ton serveur Shelfmark, choisis une source et lance le téléchargement. Suivi de la file et récupération des livres téléchargés sur la liseuse.",
+  "entry": "index.lua",
+  "api": "2.31",
+  "permissions": [
+    "net",
+    "folders"
+  ]
+}
