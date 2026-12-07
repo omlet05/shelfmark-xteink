@@ -16,6 +16,7 @@
   <a href="https://github.com/omlet05/shelfmark-xteink/releases/latest"><img src="https://img.shields.io/github/release-date/omlet05/shelfmark-xteink?label=released" alt="Release date"></a>
   <a href="https://github.com/omlet05/shelfmark-xteink/releases"><img src="https://img.shields.io/github/downloads/omlet05/shelfmark-xteink/total?label=downloads" alt="Downloads"></a>
   <a href="https://github.com/omlet05/shelfmark-xteink/commits/main"><img src="https://img.shields.io/github/last-commit/omlet05/shelfmark-xteink" alt="Last commit"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/omlet05/shelfmark-xteink" alt="License"></a>
 </p>
 
 ---
@@ -152,3 +153,7 @@ block under a new language code, translate it, and add the code to `UI_ORDER` an
   the MIT license (`xtpack.py`, `tools/`; licenses in `tools/`)
 
 This project is not affiliated with Xteink or with Shelfmark.
+
+## License
+
+[MIT](LICENSE). The vendored tools keep their own MIT licenses, found in `tools/`.
