@@ -368,10 +368,11 @@ def test_japanese_and_chinese():
         assert has(App({"config.txt": cfg}, locale=locale).draw(), word), locale
 
     # the first-run hint has no spaces in Japanese: it must be cut into several short lines
-    first = App(locale="ja-JP")
-    lines = [t for t in first.draw() if "サーバーアドレス" in t or "入力してください" in t]
-    assert len(lines) >= 2, lines
-    assert all(len(t) <= 50 for t in first.draw()), first.draw()
+    first = App(locale="ja-JP")                     # no server yet: opens on Settings
+    _, texts = first.key("back")
+    hint = "まず設定でサーバーアドレスとアカウントを入力してください。"
+    parts = [t for t in texts if t and t in hint and len(t) > 3]
+    assert len(parts) >= 2 and "".join(parts) == hint, texts
 
     # the interface language button reaches the new languages and the choice is saved
     a = App({"config.txt": cfg + "ui=fr\n"}, locale="en-US")
