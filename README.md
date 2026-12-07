@@ -123,7 +123,8 @@ Every push to `main` that touches the app or its build tooling runs
 [the build workflow](.github/workflows/build.yml): lint, tests, package, then a GitHub release
 tagged `v<version>` with the `.xtapp` attached. If that tag already exists, the build number
 is appended (`v0.4.0-b12`). To publish a new version, change it in both `app/manifest.json`
-and `VERSION` in `app/index.lua`; the build fails if the two differ.
+and `VERSION` in `app/index.lua` (the build fails if the two differ), and describe it in a new
+section of [CHANGELOG.md](CHANGELOG.md), which becomes the release notes.
 
 ## Repository layout
 

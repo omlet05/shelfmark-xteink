@@ -2,7 +2,7 @@ name: Build
 
 # On every change pushed to main: builds shelfmark.xtapp and publishes it in a release.
 # The tag is v<manifest version>; if that tag already exists (version unchanged), the build
-# number is appended: v0.4.0-b12.
+# number is appended: v0.4.0-b12. The release notes come from CHANGELOG.md.
 
 on:
   push:
@@ -60,9 +60,8 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="v$version-b${{ github.run_number }}"
           fi
+          python tools/release_notes.py "$version" "$GITHUB_SHA" > notes.md
           gh release create "$tag" dist/shelfmark.xtapp \
             --target "$GITHUB_SHA" \
             --title "Shelfmark $tag" \
-            --notes "Copy \`shelfmark.xtapp\` to the root of the reader's SD card, then open it from **All files** on the reader to install it.
-
-          Built from $GITHUB_SHA."
+            --notes-file notes.md
