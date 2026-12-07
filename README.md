@@ -93,12 +93,12 @@ translations. Corrections are welcome: see [Adding a language](#adding-a-languag
 ## Bigger books: a self-hosted OPDS catalog
 
 The reader has a built-in OPDS client without the 8 MB limit. Shelfmark has no OPDS feed, so
-this repository ships a tiny one that serves the folder Shelfmark downloads to. It can also
-**push new books to the reader automatically** whenever the reader's File Transfer screen is
-open.
+this repository ships a tiny one that serves the folder Shelfmark downloads to. It also has an
+experimental mode that pushes new books to readers whose firmware offers a local Wi-Fi file
+transfer (not confirmed on the stock X4 Pro firmware).
 
 - **[How to run the OPDS catalog with Docker Compose](docs/opds.md)**
-- **[How to enable the automatic push](docs/opds.md#automatic-push-to-the-reader)**
+- [Experimental: automatic push](docs/opds.md#automatic-push-to-the-reader)
 
 ## Build from source
 

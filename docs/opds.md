@@ -90,6 +90,12 @@ Titles and authors are read from each EPUB's metadata, and fall back to an
 
 ## Automatic push to the reader
 
+> **Experimental.** The push needs a reader firmware whose file transfer screen runs a web
+> server on the local network, as [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader)
+> does. It has only been tested against a simulated reader. On an X4 Pro with the **stock
+> firmware** it could not be made to work: the "Transfer > Cloud" screen goes through Xteink's
+> servers and the reader was never reachable from the server. Use the OPDS catalog there.
+
 With the catalog, the reader fetches books. The same service can also work the other way
 round and **send new books to the reader**, with nothing to do on the reader but open one
 screen. It is off by default.
@@ -165,8 +171,8 @@ Good to know:
   the destination folder are skipped.
 - The push only works on your home network: the server must be able to reach the reader
   directly. The catalog, in contrast, also works through a reverse proxy.
-- The stock firmware's transfer protocol is not documented by Xteink; a firmware update may
-  break the push. The CrossPoint firmware is detected and supported as well.
+- The reader and the server must be on the same network, with no Wi-Fi client isolation
+  between them.
 
 ## Exposing it outside your home network
 
@@ -200,7 +206,8 @@ The reader's catalog URL then becomes `https://opds.example.org/opds`.
 - **Permission denied in the log**: set `user:` to the owner of the books folder.
 - **The reader cannot connect**: it must be on the same network as the server (2.4 GHz Wi-Fi),
   and the port must be open on the host's firewall.
-- **The push never finds the reader**: the reader must be on the File Transfer screen, on the
+- **The push never finds the reader**: check that the firmware has a local file transfer
+  screen at all (see the note above). The reader must be on that screen, on the
   same network as the server, and `SCAN_SUBNET` must cover its address. Giving the reader a
   fixed address in your router and setting `READER_HOST` is the most reliable setup.
 - **`Permission denied` on `state.json`**: the `/state` folder is not writable by `user:`.

@@ -17,7 +17,7 @@ Each section becomes the "Changes" part of the matching GitHub release
   to English and French. These are the firmware languages Xteink lists for the X4 Pro
 - The book language setting also offers Japanese and Chinese
 - Long messages now wrap correctly in languages written without spaces
-- OPDS service: optional automatic push (`PUSH=1`) that uploads new books to the reader while
+- OPDS service: optional, experimental automatic push (`PUSH=1`) that uploads new books to the reader while
   its File Transfer screen is open; see `docs/opds.md`
 
 ## 0.4.0

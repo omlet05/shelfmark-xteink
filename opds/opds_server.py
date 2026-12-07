@@ -6,7 +6,8 @@ catalog on the e-reader. Standard library only; see docs/opds.md for the Docker 
 
 Optional automatic push (PUSH=1): while the reader shows its "File Transfer" screen, its own
 web server is reachable; the reader is detected and the books it does not have yet are
-uploaded to it. Handles the stock Xteink firmware and CrossPoint.
+uploaded to it. Experimental: written for CrossPoint and for what the stock firmware was
+assumed to offer; not confirmed on a real reader (see docs/opds.md).
 
 Environment:
   BOOKS_DIR      folder to serve, searched recursively       (default /books)
