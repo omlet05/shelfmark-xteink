@@ -376,21 +376,49 @@ def test_japanese_and_chinese():
     assert not any("サインインしましたが" in t and "content-type" in t for t in texts), texts
     assert all(len(t) * 10 <= 480 for t in texts), texts
 
-    # the interface language button reaches the new languages and the choice is saved
-    a = App({"config.txt": cfg + "ui=fr\n"}, locale="en-US")
-    a.tap_text("Réglages")
-    texts = a.tap_text("Français")
-    assert has(texts, "表示言語") and has(texts, "日本語"), texts
-    texts = a.tap_text("日本語")
-    assert has(texts, "界面语言") and has(texts, "简体中文"), texts
-    texts = a.tap_text("简体中文")
-    assert has(texts, "介面語言") and "ui=zh-TW" in a.g.store["config.txt"], texts
-
-    # Japanese as book language: sent to the release search, kept across restarts
+    # Japanese as book language: shown under its own name, kept across restarts
     b = App({"config.txt": cfg + "lang=ja\n"}, locale="en-US")
-    b.tap_text("Settings")
-    assert has(b.draw(), "Japanese"), b.draw()
-    assert "lang=ja" in b.g.store["config.txt"]
+    texts = b.tap_text("Settings")
+    assert has(texts, "日本語"), texts
+    b.tap_text("日本語")                              # next book language
+    assert "lang=ko" in b.g.store["config.txt"], b.g.store["config.txt"]
+
+
+def test_every_language():
+    cfg = "url=http://h\nuser=omlet\npass=secret\n"
+    settings = {"en": "Settings", "fr": "Réglages", "de": "Einstellungen", "es": "Ajustes",
+                "it": "Impostazioni", "pt": "Definições", "nl": "Instellingen", "pl": "Ustawienia",
+                "cs": "Nastavení", "hu": "Beállítások", "el": "Ρυθμίσεις", "ru": "Настройки",
+                "tr": "Ayarlar", "vi": "Cài đặt", "id": "Pengaturan", "ms": "Tetapan",
+                "th": "การตั้งค่า", "ja": "設定", "ko": "설정", "zh": "设置", "zh-TW": "設定"}
+    for code, word in settings.items():
+        # chosen in Settings
+        a = App({"config.txt": cfg + f"ui={code}\n"}, locale="en-US")
+        assert has(a.draw(), word), code
+        texts = a.tap_text(word)                        # the settings screen draws in that language
+        assert all("=" not in t or "http" in t for t in texts), (code, texts)
+        handled, texts = a.key("back")
+        assert has(texts, word), code
+        # followed from the system language
+        if code != "zh-TW":
+            assert has(App({"config.txt": cfg}, locale=code + "-XX").draw(), word), code
+
+    # the button cycles through every language and comes back to automatic
+    a = App({"config.txt": cfg}, locale="en-US")
+    a.tap_text("Settings")
+    names = {"en": "English", "fr": "Français", "de": "Deutsch", "es": "Español", "it": "Italiano",
+             "pt": "Português", "nl": "Nederlands", "pl": "Polski", "cs": "Čeština", "hu": "Magyar",
+             "el": "Ελληνικά", "ru": "Русский", "tr": "Türkçe", "vi": "Tiếng Việt",
+             "id": "Bahasa Indonesia", "ms": "Bahasa Melayu", "th": "ไทย", "ja": "日本語",
+             "ko": "한국어", "zh": "简体中文", "zh-TW": "繁體中文"}
+    seen, label = [], "Automatic (system)"
+    for _ in range(len(settings)):
+        a.tap_text(label)
+        seen.append(a.g.store["config.txt"].split("ui=")[1].strip())
+        label = names[seen[-1]]
+    assert sorted(seen) == sorted(settings), seen
+    a.tap_text(label)
+    assert a.g.store["config.txt"].endswith("ui=\n"), "back to automatic"
 
 
 if __name__ == "__main__":

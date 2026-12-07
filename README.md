@@ -32,9 +32,9 @@ Wi-Fi: no relay, no companion service, no phone.
 - **Queue a download** on the server and follow it in the **Queue** screen
 - **Downloaded books**: fetch a finished book onto the reader; it lands in `Pushed Books`
   and shows up in the library
-- **Book language** filter for searches (any, French, English, Japanese, Chinese)
-- **Interface in English, French, Japanese, Simplified and Traditional Chinese**, following
-  the reader's system language unless you choose one in the settings
+- **Book language** filter for searches, in any of the languages below
+- **Interface in 21 languages**, following the reader's system language unless you choose
+  one in the settings
 - Session is kept between launches; the app signs in again by itself when it expires
 
 ## Requirements
@@ -66,11 +66,20 @@ Open **Settings** in the app and fill in:
 |---|---|
 | Server address | `https://shelfmark.example.org` or `http://192.168.1.10:8084` |
 | Username / password | your Shelfmark account |
-| Book language | Server setting, French, English, Japanese or Chinese |
-| Interface language | Automatic, English, Français, 日本語, 简体中文 or 繁體中文 |
+| Book language | Server setting, or one of the supported languages |
+| Interface language | Automatic, or one of the supported languages |
 
 Then tap **Test connection**. Shelfmark locks an account for 30 minutes after 10 failed
 logins, so the app never retries a refused password on its own.
+
+## Languages
+
+English, Français, Deutsch, Español, Italiano, Português, Nederlands, Polski, Čeština, Magyar,
+Ελληνικά, Русский, Türkçe, Tiếng Việt, Bahasa Indonesia, Bahasa Melayu, ไทย, 日本語, 한국어,
+简体中文, 繁體中文.
+
+Only English and French were written by a speaker of the language; the others are machine
+translations. Corrections are welcome: see [Adding a language](#adding-a-language).
 
 ## Limits
 
@@ -142,8 +151,10 @@ section of [CHANGELOG.md](CHANGELOG.md), which becomes the release notes.
 
 ## Adding a language
 
-All interface strings live in the `STR` table at the top of `app/index.lua`. Copy the `en`
-block under a new language code, translate it, and add the code to `UI_ORDER` and `UI_NAMES`.
+Each language is a block of `key=value` lines in the `TEXT` table at the top of
+`app/index.lua`. To fix a translation, edit its line. To add a language, copy the `en` block
+under a new language code, translate the values (keep `{1}`, `{2}` placeholders), and add the
+code to `UI_ORDER` and its name to `LANG_NAMES`.
 
 ## Credits
 

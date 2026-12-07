@@ -3,6 +3,14 @@
 Each section becomes the "Changes" part of the matching GitHub release
 (see `tools/release_notes.py`).
 
+## 0.6.0
+
+- 16 more interface languages, 21 in total: German, Spanish, Italian, Portuguese, Dutch,
+  Polish, Czech, Hungarian, Greek, Russian, Turkish, Vietnamese, Indonesian, Malay, Thai and
+  Korean join English, French, Japanese and Chinese
+- The book language setting offers the same languages, shown under their own names
+- Translations are parsed only for the language in use, to keep memory use low
+
 ## 0.5.0
 
 - New interface languages: Japanese, Simplified Chinese and Traditional Chinese, in addition
