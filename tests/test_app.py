@@ -368,12 +368,12 @@ def test_japanese_and_chinese():
         assert has(App({"config.txt": cfg}, locale=locale).draw(), word), locale
 
     # the first-run hint has no spaces in Japanese: it must be cut into several short lines
-    # a long message with no spaces must be cut into several lines that fit the screen
+    # a long message is cut into several lines that fit the screen
     long = App({"config.txt": cfg}, locale="ja-JP")
     long.server.send_cookie = False
     texts = long.tap_text("ダウンロードキュー")
-    parts = [t for t in texts if "セッション" in t or "受信できません" in t or "サインインしました" in t]
-    assert len(parts) >= 2, texts
+    assert has(texts, "サインインしましたが") and has(texts, "content-type"), texts
+    assert not any("サインインしましたが" in t and "content-type" in t for t in texts), texts
     assert all(len(t) * 10 <= 480 for t in texts), texts
 
     # the interface language button reaches the new languages and the choice is saved
