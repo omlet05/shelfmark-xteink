@@ -16,10 +16,15 @@ services:
       # Set both to protect the catalog with a login (recommended beyond your home network):
       # OPDS_USER: reader
       # OPDS_PASSWORD: change-me
+      # Automatic push to the reader while it shows its File Transfer screen (docs/opds.md):
+      # PUSH: "1"
+      # SCAN_SUBNET: 192.168.1.0/24     # or READER_HOST: 192.168.1.50
     volumes:
       - ./opds_server.py:/app/opds_server.py:ro
       # The folder Shelfmark saves books to (its /books volume), read-only:
       - ./books:/books:ro
+      # Only needed with PUSH: remembers which books were sent (must be writable by `user`)
+      # - ./opds-state:/state
     ports:
       - "8085:8085"
     command: python /app/opds_server.py

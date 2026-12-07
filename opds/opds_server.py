@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""A tiny OPDS 1.2 catalog for a folder of ebooks, newest first.
+"""A tiny OPDS 1.2 catalog for a folder of ebooks, newest first, with an optional push.
 
 Point it at the folder Shelfmark saves books to and add http://<host>:8085/opds as an OPDS
 catalog on the e-reader. Standard library only; see docs/opds.md for the Docker Compose setup.
+
+Optional automatic push (PUSH=1): while the reader shows its "File Transfer" screen, its own
+web server is reachable; the reader is detected and the books it does not have yet are
+uploaded to it. Handles the stock Xteink firmware and CrossPoint.
 
 Environment:
   BOOKS_DIR      folder to serve, searched recursively       (default /books)
@@ -11,15 +15,33 @@ Environment:
   OPDS_USER      } HTTP basic auth, enabled when OPDS_PASSWORD is set
   OPDS_PASSWORD  }
   EXTENSIONS     comma-separated extensions to list          (default .epub,.txt,.pdf)
+
+Push (all optional):
+  PUSH           1 to enable the automatic push              (default 0)
+  READER_HOST    fixed IP address of the reader
+  SCAN_SUBNET    network to scan for the reader, e.g. 192.168.1.0/24
+  DEST_DIR       folder on the reader's SD card              (default /Pushed Books)
+  STATE_FILE     where the list of sent books is kept        (default /state/state.json)
+  SETTLE_SECONDS age a file must reach before it is sent     (default 30)
+  POLL_SECONDS   pause between two checks                    (default 15)
+  SCAN_INTERVAL  minimum time between two network scans      (default 45)
+  READER_PORT    port of the reader's web server             (default 80)
 """
 import base64
+import concurrent.futures
 import hmac
 import html
+import http.client
+import ipaddress
+import json
 import os
 import re
+import socket
 import sys
+import threading
 import time
 import urllib.parse
+import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -33,6 +55,18 @@ EXTENSIONS = tuple(
     for e in os.environ.get("EXTENSIONS", ".epub,.txt,.pdf").split(",")
     if e.strip()
 )
+
+PUSH = os.environ.get("PUSH", "0").lower() not in ("0", "false", "no", "")
+READER_HOST = os.environ.get("READER_HOST", "")
+READER_PORT = int(os.environ.get("READER_PORT", "80"))
+SCAN_SUBNET = os.environ.get("SCAN_SUBNET", "")
+DEST_DIR = "/" + os.environ.get("DEST_DIR", "/Pushed Books").strip("/")
+STATE_FILE = os.environ.get("STATE_FILE", "/state/state.json")
+SETTLE_SECONDS = int(os.environ.get("SETTLE_SECONDS", "30"))
+POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "15"))
+SCAN_INTERVAL = int(os.environ.get("SCAN_INTERVAL", "45"))
+DISCOVERY_PORT = int(os.environ.get("DISCOVERY_PORT", "8134"))
+BROADCASTS = [a for a in os.environ.get("BROADCASTS", "255.255.255.255").split(",") if a]
 
 MIME = {
     ".epub": "application/epub+zip",
@@ -199,11 +233,268 @@ class Handler(BaseHTTPRequestHandler):
         self.simple(404, b"not found")
 
 
+# --- Automatic push ---------------------------------------------------------------------
+
+
+def signature(st):
+    return f"{st.st_size}:{int(st.st_mtime)}"
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        data.setdefault("sent", {})
+        return data
+    except (OSError, ValueError):
+        return {"sent": {}}
+
+
+def save_state(state):
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, STATE_FILE)
+
+
+def pending_books(state):
+    """Books not sent yet, leaving out files that may still be written."""
+    now = time.time()
+    return sorted(
+        (rel, path, st)
+        for rel, path, st in list_books()
+        if now - st.st_mtime >= SETTLE_SECONDS and state["sent"].get(rel) != signature(st)
+    )
+
+
+def request(host, method, url, body=None, headers=None, timeout=15):
+    conn = http.client.HTTPConnection(host, READER_PORT, timeout=timeout)
+    try:
+        conn.request(method, url, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode("utf-8", "replace")
+    finally:
+        conn.close()
+
+
+def identify(host, timeout=3):
+    """'stock', 'crosspoint' or None, depending on what answers on this host."""
+    try:
+        status, body = request(host, "GET", "/status", timeout=timeout)
+        if status == 200:
+            info = json.loads(body)
+            if isinstance(info, dict) and "version" in info and (
+                "totalBytes" in info or "device_type" in info or "sd" in info
+            ):
+                return "stock"
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    try:
+        status, body = request(host, "GET", "/api/status", timeout=timeout)
+        if status == 200 and "crosspoint" in body.lower():
+            return "crosspoint"
+    except (OSError, http.client.HTTPException):
+        pass
+    return None
+
+
+def port_open(ip):
+    try:
+        socket.create_connection((ip, READER_PORT), timeout=0.6).close()
+        return ip
+    except OSError:
+        return None
+
+
+_last_scan = 0.0
+
+
+def discover(state):
+    """(host, firmware) when the reader is on its File Transfer screen, else None."""
+    for host in filter(None, [READER_HOST, state.get("reader")]):
+        if port_open(host):
+            kind = identify(host)
+            if kind:
+                return host, kind
+    # CrossPoint answers a UDP broadcast
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.settimeout(1.5)
+        try:
+            for addr in BROADCASTS:
+                try:
+                    s.sendto(b"hello", (addr.strip(), DISCOVERY_PORT))
+                except OSError:
+                    pass
+            data, peer = s.recvfrom(256)
+            if data.lower().startswith(b"crosspoint"):
+                return peer[0], "crosspoint"
+        except socket.timeout:
+            pass
+        finally:
+            s.close()
+    except OSError:
+        pass
+    # the stock firmware does not announce itself: scan the network
+    global _last_scan
+    if SCAN_SUBNET and time.time() - _last_scan >= SCAN_INTERVAL:
+        _last_scan = time.time()
+        hosts = [str(h) for h in ipaddress.ip_network(SCAN_SUBNET, strict=False).hosts()]
+        with concurrent.futures.ThreadPoolExecutor(64) as pool:
+            alive = [ip for ip in pool.map(port_open, hosts) if ip]
+        for ip in alive:
+            kind = identify(ip, timeout=2)
+            if kind:
+                return ip, kind
+    return None
+
+
+def multipart_post(host, url, field, filename, path):
+    boundary = "----shelfmarkxteink" + uuid.uuid4().hex
+    head = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\n"
+    ).encode("utf-8")
+    tail = f"\r\n--{boundary}--\r\n".encode()
+    conn = http.client.HTTPConnection(host, READER_PORT, timeout=300)
+    try:
+        conn.putrequest("POST", url)
+        conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
+        conn.putheader("Content-Length", str(len(head) + os.path.getsize(path) + len(tail)))
+        conn.endheaders()
+        conn.send(head)
+        with open(path, "rb") as f:
+            while chunk := f.read(8192):
+                conn.send(chunk)
+        conn.send(tail)
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode("utf-8", "replace").strip()
+    finally:
+        conn.close()
+
+
+FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+
+
+class Stock:
+    """Stock Xteink firmware: the web server of the File Transfer screen."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def listing(self):
+        status, body = request(self.host, "GET", "/list?dir=" + urllib.parse.quote(DEST_DIR))
+        if status != 200:
+            return None
+        try:
+            return {e["name"].rsplit("/", 1)[-1]: int(e.get("size") or 0)
+                    for e in json.loads(body) if e.get("type") == "file"}
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+
+    def ensure_dest(self):
+        if DEST_DIR != "/" and self.listing() is None:
+            request(self.host, "PUT", "/edit",
+                    urllib.parse.urlencode({"path": DEST_DIR + "/"}), FORM)
+
+    def upload(self, path, name):
+        dest = DEST_DIR.rstrip("/") + "/" + name
+        status, body = multipart_post(self.host, "/edit", "data", dest, path)
+        if status != 200:
+            return False, f"HTTP {status} {body[:150]}"
+        # the firmware answers 200 with no body: check the folder listing
+        time.sleep(1)
+        size = (self.listing() or {}).get(name)
+        if size == os.path.getsize(path):
+            return True, "verified on the reader"
+        return False, f"missing or incomplete after upload (size seen: {size})"
+
+
+class CrossPoint:
+    """CrossPoint firmware."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def listing(self):
+        status, body = request(self.host, "GET", "/api/files?path=" + urllib.parse.quote(DEST_DIR))
+        if status != 200:
+            return None
+        try:
+            return {e["name"]: int(e.get("size") or 0)
+                    for e in json.loads(body) if not e.get("isDirectory")}
+        except (ValueError, TypeError, KeyError):
+            return None
+
+    def ensure_dest(self):
+        if DEST_DIR != "/":
+            parent, name = os.path.split(DEST_DIR)
+            request(self.host, "POST", "/mkdir",
+                    urllib.parse.urlencode({"name": name, "path": parent or "/"}), FORM)
+
+    def upload(self, path, name):
+        status, body = multipart_post(
+            self.host, "/upload?path=" + urllib.parse.quote(DEST_DIR), "file", name, path
+        )
+        ok = status == 200 or "already exists" in body.lower()
+        return ok, f"HTTP {status} {body[:150]}"
+
+
+def push_books(host, kind, state):
+    todo = pending_books(state)
+    if not todo:
+        return
+    reader = Stock(host) if kind == "stock" else CrossPoint(host)
+    reader.ensure_dest()
+    existing = reader.listing() or {}
+    for rel, path, st in todo:
+        name = os.path.basename(path).replace('"', "'")
+        if name in existing:
+            log(f"already on the reader: {name}")
+            ok = True
+        else:
+            log(f"sending: {name} ({st.st_size // 1024} KB)")
+            ok, detail = reader.upload(path, name)
+            log(f"  {'ok' if ok else 'FAILED'}: {detail}")
+        if ok:
+            state["sent"][rel] = signature(st)
+            save_state(state)
+
+
+def push_loop():
+    state = load_state()
+    online = False
+    while True:
+        try:
+            found = discover(state) if pending_books(state) else None
+            if found:
+                host, kind = found
+                if not online:
+                    log(f"reader found at {host} ({kind} firmware)")
+                online = True
+                if state.get("reader") != host:
+                    state["reader"] = host
+                    save_state(state)
+                push_books(host, kind, state)
+            else:
+                online = False
+        except Exception as e:  # the reader can go away at any moment
+            log(f"error: {e!r}")
+            online = False
+        time.sleep(POLL_SECONDS)
+
+
 def main():
     server = ThreadingHTTPServer(("0.0.0.0", OPDS_PORT), Handler)
     server.daemon_threads = True
     auth = "with basic auth" if OPDS_PASSWORD else "without authentication"
     log(f"serving {len(list_books())} book(s) from {BOOKS_DIR} on port {OPDS_PORT}, path /opds ({auth})")
+    if PUSH:
+        where = READER_HOST or (f"scanning {SCAN_SUBNET}" if SCAN_SUBNET else "CrossPoint discovery only")
+        log(f"automatic push enabled, to {DEST_DIR} on the reader ({where})")
+        threading.Thread(target=push_loop, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -3,6 +3,11 @@
 Each section becomes the "Changes" part of the matching GitHub release
 (see `tools/release_notes.py`).
 
+## Unreleased
+
+- OPDS service: optional automatic push (`PUSH=1`) that uploads new books to the reader while
+  its File Transfer screen is open; see `docs/opds.md`
+
 ## 0.4.0
 
 - The interface is now in English, with a French translation

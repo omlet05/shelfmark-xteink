@@ -4,7 +4,8 @@ The app fetches books of up to 8 MB. For bigger files, or simply to browse every
 Shelfmark has downloaded, the reader's built-in **OPDS catalog** client is the better tool.
 Shelfmark does not ship an OPDS feed, so this repository includes a small one:
 [`opds/opds_server.py`](../opds/opds_server.py), a single Python file with no dependencies
-that lists a folder of ebooks, newest first.
+that lists a folder of ebooks, newest first. It can also
+[push new books to the reader by itself](#automatic-push-to-the-reader).
 
 ```
 Shelfmark ──writes──▶ books folder ◀──reads── opds_server.py ◀──OPDS── e-reader
@@ -87,6 +88,86 @@ Books downloaded this way land in the reader's library like any other OPDS downl
 Titles and authors are read from each EPUB's metadata, and fall back to an
 `Author - Title.epub` file name.
 
+## Automatic push to the reader
+
+With the catalog, the reader fetches books. The same service can also work the other way
+round and **send new books to the reader**, with nothing to do on the reader but open one
+screen. It is off by default.
+
+How it works: while the reader shows its **File Transfer** screen, it runs a small web server
+on the Wi-Fi network. The service looks for it every few seconds, and when it answers, uploads
+every book the reader does not have yet into `Pushed Books`. Sent books are remembered, so
+each one is sent once.
+
+```
+Shelfmark ──writes──▶ books folder ──read by──▶ opds_server.py ──uploads──▶ e-reader
+                                                                  (File Transfer screen)
+```
+
+Enable it in the service:
+
+```yaml
+  opds:
+    # ... as above
+    environment:
+      PYTHONUNBUFFERED: "1"
+      OPDS_TITLE: Shelfmark
+      PUSH: "1"
+      SCAN_SUBNET: 192.168.1.0/24       # your home network, or use READER_HOST
+    volumes:
+      - ./opds_server.py:/app/opds_server.py:ro
+      - ./shelfmark/books:/books:ro
+      - ./opds-state:/state             # remembers which books were sent
+```
+
+The state folder must be writable by the service's `user`:
+
+```bash
+mkdir -p opds-state
+```
+
+```bash
+docker compose up -d opds
+```
+
+Then, on the reader, open **File Transfer** and leave the screen on. The log shows what
+happens:
+
+```bash
+docker compose logs -f opds
+```
+
+```
+automatic push enabled, to /Pushed Books on the reader (scanning 192.168.1.0/24)
+reader found at 192.168.1.50 (stock firmware)
+sending: Author - Title.epub (512 KB)
+  ok: verified on the reader
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PUSH` | `0` | `1` enables the automatic push |
+| `SCAN_SUBNET` | unset | Network to scan for the reader, for example `192.168.1.0/24` |
+| `READER_HOST` | unset | Fixed IP address of the reader; faster than scanning |
+| `DEST_DIR` | `/Pushed Books` | Folder on the reader's SD card |
+| `STATE_FILE` | `/state/state.json` | Where the list of sent books is kept |
+| `SETTLE_SECONDS` | `30` | A file must be this old before it is sent, so a download in progress is left alone |
+| `POLL_SECONDS` | `15` | Pause between two checks |
+| `SCAN_INTERVAL` | `45` | Minimum time between two network scans |
+
+Good to know:
+
+- Set either `SCAN_SUBNET` or `READER_HOST`: the stock firmware does not announce itself. The
+  reader's last known address is tried first, so a scan is only needed when it changes.
+- On first start, **every book in the folder** counts as new and is sent, unless a file
+  with the same name is already in the destination folder.
+- Deleting `opds-state/state.json` makes the service send everything again; books already in
+  the destination folder are skipped.
+- The push only works on your home network: the server must be able to reach the reader
+  directly. The catalog, in contrast, also works through a reverse proxy.
+- The stock firmware's transfer protocol is not documented by Xteink; a firmware update may
+  break the push. The CrossPoint firmware is detected and supported as well.
+
 ## Exposing it outside your home network
 
 Without a password, anyone who can reach the port can download your books. Before publishing
@@ -119,4 +200,8 @@ The reader's catalog URL then becomes `https://opds.example.org/opds`.
 - **Permission denied in the log**: set `user:` to the owner of the books folder.
 - **The reader cannot connect**: it must be on the same network as the server (2.4 GHz Wi-Fi),
   and the port must be open on the host's firewall.
+- **The push never finds the reader**: the reader must be on the File Transfer screen, on the
+  same network as the server, and `SCAN_SUBNET` must cover its address. Giving the reader a
+  fixed address in your router and setting `READER_HOST` is the most reliable setup.
+- **`Permission denied` on `state.json`**: the `/state` folder is not writable by `user:`.
 - **A title looks wrong**: the EPUB's own metadata is what gets shown; fix it in the file.

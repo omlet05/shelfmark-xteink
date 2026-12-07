@@ -83,9 +83,12 @@ logins, so the app never retries a refused password on its own.
 ## Bigger books: a self-hosted OPDS catalog
 
 The reader has a built-in OPDS client without the 8 MB limit. Shelfmark has no OPDS feed, so
-this repository ships a tiny one that serves the folder Shelfmark downloads to.
+this repository ships a tiny one that serves the folder Shelfmark downloads to. It can also
+**push new books to the reader automatically** whenever the reader's File Transfer screen is
+open.
 
-**[How to run the OPDS catalog with Docker Compose](docs/opds.md)**
+- **[How to run the OPDS catalog with Docker Compose](docs/opds.md)**
+- **[How to enable the automatic push](docs/opds.md#automatic-push-to-the-reader)**
 
 ## Build from source
 
