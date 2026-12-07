@@ -346,7 +346,7 @@ def test_interface_language():
     texts = en.tap_text("Download queue")
     assert has(texts, "downloading 42 % · EPUB · 1.2 MB") and has(texts, "Refresh"), texts
 
-    other = App({"config.txt": cfg}, locale="de-DE")       # unsupported system language
+    other = App({"config.txt": cfg}, locale="sv-SE")       # unsupported system language
     assert has(other.draw(), "Settings")
 
     forced = App({"config.txt": cfg + "ui=fr\n"}, locale="en-US")
