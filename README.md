@@ -165,6 +165,12 @@ code to `UI_ORDER` and its name to `LANG_NAMES`.
 
 This project is not affiliated with Xteink or with Shelfmark.
 
+## Support
+
+If you'd like to support this project:
+
+[![ko-fi](https://www.ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/omlet05)
+
 ## License
 
 [MIT](LICENSE). The vendored tools keep their own MIT licenses, found in `tools/`.
