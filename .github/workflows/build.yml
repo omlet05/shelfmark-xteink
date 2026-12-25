@@ -18,6 +18,11 @@ on:
       - ".github/workflows/build.yml"
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_debug_artifact:
+        description: "Upload debug Actions artifact (releases already attach shelfmark.xtapp)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,10 +49,13 @@ jobs:
       - name: Build
         run: python build.py
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload debug artifact (optional)
+        if: ${{ inputs.upload_debug_artifact == true }}
+        uses: actions/upload-artifact@v4
         with:
           name: shelfmark-xtapp
           path: dist/shelfmark.xtapp
+          retention-days: 5
           if-no-files-found: error
 
       - name: Release
